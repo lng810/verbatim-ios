@@ -91,15 +91,12 @@ jobs:
           path = sys.argv[1]
           text = open(path, "r", encoding="utf-8").read()
           new_text, count = re.subn(
-              r'(shellScript = ")[^"]*xcode-script[^"]*(";\s*)',
-              r'\1echo \\"Using prebuilt libapp.a\\";\n\2',
+              r'(shellScript = ")(?:\\.|[^"\\])*xcode-script(?:\\.|[^"\\])*(";\s*)',
+              r'\1echo Using prebuilt libapp.a\2',
               text,
           )
           print(f"Patched {count} Build Rust Code script phase(s) in {path}")
-          if count == 0:
-              for line in text.splitlines():
-                  if "libapp.a" in line or "xcode-script" in line or "shellScript" in line:
-                      print("  ", line[:140])
+          assert count >= 1, "Failed to patch Build Rust Code script phase!"
           open(path, "w", encoding="utf-8").write(new_text)
           PY
 
