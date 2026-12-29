@@ -16,6 +16,8 @@ private enum SharedConfig {
     static let keyResult = "dictate_result"
     static let keyError = "dictate_error"
     static let keyWakeRequested = "wake_requested"
+    static let keyReturnAppName = "return_app_name"
+    static let keyReturnAppURL = "return_app_url"
 
     static let notifyStart = "app.tryverbatim.mobile.dictate.start" as CFString
     static let notifyStop = "app.tryverbatim.mobile.dictate.stop" as CFString
@@ -722,11 +724,48 @@ final class KeyboardViewController: UIInputViewController {
             postDarwin(SharedConfig.notifyStart)
         } else {
             // First tap only: wake up the main app's background mic session once
+            saveHostReturnTarget(shared)
             shared.set(true, forKey: SharedConfig.keyWakeRequested)
             shared.synchronize()
             openHostApp("verbatim://dictate/start")
         }
         refreshVoiceState()
+    }
+
+    private func saveHostReturnTarget(_ shared: UserDefaults) {
+        let hostBundleId = (parent?.value(forKey: "_hostBundleID") as? String)
+            ?? (value(forKey: "_hostBundleID") as? String)
+            ?? ""
+        let knownApps: [String: (String, String)] = [
+            "com.apple.MobileSMS": ("Messages", "sms://"),
+            "com.apple.mobilenotes": ("Notes", "mobilenotes://"),
+            "com.apple.mobilemail": ("Mail", "message://"),
+            "com.apple.mobilesafari": ("Safari", "x-web-search://"),
+            "com.apple.reminders": ("Reminders", "x-apple-reminderkit://"),
+            "net.whatsapp.WhatsApp": ("WhatsApp", "whatsapp://"),
+            "com.burbn.instagram": ("Instagram", "instagram://"),
+            "com.atebits.Tweetie2": ("X", "twitter://"),
+            "com.tinyspeck.chatlyio": ("Slack", "slack://"),
+            "com.hammerandchisel.discord": ("Discord", "discord://"),
+            "ph.telegra.Telegraph": ("Telegram", "tg://"),
+            "com.google.Gmail": ("Gmail", "googlegmail://"),
+            "com.google.ios.youtube": ("YouTube", "youtube://"),
+            "com.openai.chat": ("ChatGPT", "chatgpt://"),
+            "com.anthropic.claude": ("Claude", "claude://"),
+            "com.reddit.Reddit": ("Reddit", "reddit://"),
+            "com.facebook.Messenger": ("Messenger", "fb-messenger://"),
+            "com.microsoft.Office.Outlook": ("Outlook", "ms-outlook://"),
+            "com.notion.id": ("Notion", "notion://"),
+            "md.obsidian": ("Obsidian", "obsidian://"),
+            "com.google.GoogleMobile": ("Google", "google://"),
+        ]
+        if let entry = knownApps[hostBundleId] {
+            shared.set(entry.0, forKey: SharedConfig.keyReturnAppName)
+            shared.set(entry.1, forKey: SharedConfig.keyReturnAppURL)
+        } else {
+            shared.removeObject(forKey: SharedConfig.keyReturnAppName)
+            shared.removeObject(forKey: SharedConfig.keyReturnAppURL)
+        }
     }
 
     @objc private func cancelTapped() {

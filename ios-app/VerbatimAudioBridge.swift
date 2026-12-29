@@ -20,6 +20,8 @@ private enum BridgeConfig {
     static let keyResult = "dictate_result"
     static let keyError = "dictate_error"
     static let keyWakeRequested = "wake_requested"
+    static let keyReturnAppName = "return_app_name"
+    static let keyReturnAppURL = "return_app_url"
 
     static let notifyStart = "app.tryverbatim.mobile.dictate.start" as CFString
     static let notifyStop = "app.tryverbatim.mobile.dictate.stop" as CFString
@@ -421,15 +423,30 @@ private final class OverlayMarkView: UIView {
             badge.addSubview(dot)
             badge.addSubview(badgeText)
 
+            let returnAppName = (self.sharedDefaults?.string(forKey: BridgeConfig.keyReturnAppName) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let returnAppURLStr = (self.sharedDefaults?.string(forKey: BridgeConfig.keyReturnAppURL) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            self.sharedDefaults?.removeObject(forKey: BridgeConfig.keyReturnAppName)
+            self.sharedDefaults?.removeObject(forKey: BridgeConfig.keyReturnAppURL)
+            self.sharedDefaults?.synchronize()
+            let returnURL = (!returnAppURLStr.isEmpty) ? URL(string: returnAppURLStr) : nil
+
             let title = UILabel()
-            title.text = "Switch back to your app"
+            if let _ = returnURL, !returnAppName.isEmpty {
+                title.text = "Returning to \(returnAppName)\u{2026}"
+            } else {
+                title.text = "Switch back to your app"
+            }
             title.textColor = fg
             title.font = .systemFont(ofSize: 26, weight: .bold)
             title.textAlignment = .center
             title.translatesAutoresizingMaskIntoConstraints = false
 
             let subtitle = UILabel()
-            subtitle.text = "Your mic is active for the next 10 minutes.\n\nSwipe back on the bottom bar (or tap \u{2039} if shown) to dictate straight from the Verbatim keyboard."
+            if let _ = returnURL, !returnAppName.isEmpty {
+                subtitle.text = "Your mic is active for the next 10 minutes.\nTaking you back automatically so you can dictate right from the keyboard."
+            } else {
+                subtitle.text = "Your mic is active for the next 10 minutes.\n\nSwipe back on the bottom bar (or tap \u{2039} if shown) to dictate straight from the Verbatim keyboard."
+            }
             subtitle.textColor = muted
             subtitle.font = .systemFont(ofSize: 15, weight: .regular)
             subtitle.textAlignment = .center
@@ -483,6 +500,13 @@ private final class OverlayMarkView: UIView {
             self.wakeOverlay = overlay
             UIView.animate(withDuration: 0.2) {
                 overlay.alpha = 1
+            }
+
+            if let returnURL = returnURL {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self, weak overlay] in
+                    guard let overlay = overlay, self?.wakeOverlay === overlay else { return }
+                    UIApplication.shared.open(returnURL, options: [:], completionHandler: nil)
+                }
             }
         }
     }
