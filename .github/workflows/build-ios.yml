@@ -43,6 +43,18 @@ jobs:
       - name: Initialize iOS Xcode project
         run: npx tauri ios init --ci
 
+      - name: Apply Verbatim iOS app icons
+        run: |
+          ICONSET=$(find src-tauri/gen/apple -type d -name "AppIcon.appiconset" | head -n 1)
+          if [ -z "$ICONSET" ]; then
+            echo "ERROR: AppIcon.appiconset not found!"
+            find src-tauri/gen/apple -maxdepth 4
+            exit 1
+          fi
+          echo "Copying Verbatim icons into $ICONSET"
+          cp -f src-tauri/icons/ios/*.png "$ICONSET/"
+          ls -la "$ICONSET"
+
       - name: Configure Info.plist (microphone + deep link + name)
         run: |
           PLIST=$(find src-tauri/gen/apple -name "Info.plist" -path "*_iOS*" | head -n 1)

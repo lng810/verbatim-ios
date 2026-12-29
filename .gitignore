@@ -24,3 +24,4 @@ keystore.properties
 publish-android-update.ps1
 ANDROID_CHANGELOG.md
 ANDROID_GUIDE.md
+IOS_CHANGELOG.md
