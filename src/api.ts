@@ -195,32 +195,65 @@ export function setOnboardingDone(done: boolean) {
   } catch {}
 }
 
+function callTauriCommand(cmd: string, args: Record<string, unknown> = {}) {
+  try {
+    const inv = (window as unknown as {
+      __TAURI_INTERNALS__?: { invoke?: (c: string, a?: Record<string, unknown>) => Promise<unknown> };
+    }).__TAURI_INTERNALS__?.invoke;
+    if (typeof inv === "function") {
+      inv(cmd, args).catch(() => {});
+    }
+  } catch {}
+}
+
 export function syncKeyboardPrefs(
   manualTerms: ManualTerm[],
   isDark: boolean,
   deviceName = ""
 ) {
+  const token = getSessionToken() || "";
+  const deviceId = getDeviceId();
+  const manualTermsJson = JSON.stringify(manualTerms);
   try {
     window.VerbatimAndroid?.syncKeyboardState?.(
-      getSessionToken() || "",
-      getDeviceId(),
-      JSON.stringify(manualTerms),
+      token,
+      deviceId,
+      manualTermsJson,
       isDark,
       deviceName.trim()
     );
   } catch {}
+  if (!window.VerbatimAndroid) {
+    const trailingSpace = localStorage.getItem("verbatim-mobile-trailing-space") === "true";
+    callTauriCommand("sync_ios_state", {
+      token,
+      deviceId,
+      manualTermsJson,
+      isDark,
+      trailingSpace,
+      clearToken: false,
+    });
+  }
 }
 
 export function openKeyboardSettings() {
-  try {
-    window.VerbatimAndroid?.openKeyboardSettings?.();
-  } catch {}
+  if (window.VerbatimAndroid?.openKeyboardSettings) {
+    try {
+      window.VerbatimAndroid.openKeyboardSettings();
+    } catch {}
+    return;
+  }
+  callTauriCommand("open_ios_settings");
 }
 
 export function showKeyboardPicker() {
-  try {
-    window.VerbatimAndroid?.showKeyboardPicker?.();
-  } catch {}
+  if (window.VerbatimAndroid?.showKeyboardPicker) {
+    try {
+      window.VerbatimAndroid.showKeyboardPicker();
+    } catch {}
+    return;
+  }
+  callTauriCommand("open_ios_settings");
 }
 
 export function isKeyboardEnabled(): boolean {
@@ -379,6 +412,19 @@ export function setSessionToken(token: string | null) {
       deviceLabel.trim()
     );
   } catch {}
+  if (!window.VerbatimAndroid) {
+    const manualRaw = localStorage.getItem("verbatim-mobile-manual-terms") || "[]";
+    const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+    const trailingSpace = localStorage.getItem("verbatim-mobile-trailing-space") === "true";
+    callTauriCommand("sync_ios_state", {
+      token: token || "",
+      deviceId: getDeviceId(),
+      manualTermsJson: manualRaw,
+      isDark,
+      trailingSpace,
+      clearToken: !token,
+    });
+  }
 }
 
 function getHeaders(extra: Record<string, string> = {}): Record<string, string> {

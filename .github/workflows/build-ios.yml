@@ -43,6 +43,91 @@ jobs:
       - name: Initialize iOS Xcode project
         run: npx tauri ios init --ci
 
+      - name: Add VerbatimKeyboard extension & background audio bridge
+        run: |
+          rm -rf src-tauri/gen/apple/ios-keyboard src-tauri/gen/apple/ios-app
+          cp -R ios-keyboard src-tauri/gen/apple/ios-keyboard
+          cp -R ios-app src-tauri/gen/apple/ios-app
+          # Ensure xcodegen is available
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          python3 - src-tauri/gen/apple/project.yml <<'PY'
+          import sys
+          path = sys.argv[1]
+          text = open(path, "r", encoding="utf-8").read()
+          print("=== ORIGINAL project.yml ===")
+          print(text)
+
+          # Find the main iOS target name (ends with _iOS)
+          import re
+          m = re.search(r'^  ([A-Za-z0-9_-]+_iOS):', text, re.M)
+          assert m, "Could not find _iOS target in project.yml"
+          ios_target = m.group(1)
+          print(f"Main iOS target: {ios_target}")
+
+          # Add ios-app source + entitlements + keyboard dependency to main iOS target
+          target_header = f"  {ios_target}:\n"
+          idx = text.index(target_header)
+          next_target = re.search(r'\n  [A-Za-z0-9_-]+:', text[idx + len(target_header):])
+          block_end = idx + len(target_header) + next_target.start() if next_target else len(text)
+          block = text[idx:block_end]
+
+          if "ios-app" not in block:
+              if "sources:" in block:
+                  block = block.replace("sources:\n", "sources:\n      - path: ios-app\n        excludes:\n          - \"*.entitlements\"\n", 1)
+              else:
+                  block += "\n    sources:\n      - path: ios-app\n        excludes:\n          - \"*.entitlements\"\n"
+
+          if "VerbatimApp.entitlements" not in block:
+              if "      base:\n" in block:
+                  block = block.replace("      base:\n", "      base:\n        CODE_SIGN_ENTITLEMENTS: ios-app/VerbatimApp.entitlements\n", 1)
+              elif "settings:\n" in block:
+                  block = block.replace("settings:\n", "settings:\n      base:\n        CODE_SIGN_ENTITLEMENTS: ios-app/VerbatimApp.entitlements\n", 1)
+              else:
+                  block += "\n    settings:\n      base:\n        CODE_SIGN_ENTITLEMENTS: ios-app/VerbatimApp.entitlements\n"
+
+          if "VerbatimKeyboard" not in block:
+              if "dependencies:\n" in block:
+                  block = block.replace("dependencies:\n", "dependencies:\n      - target: VerbatimKeyboard\n        embed: true\n", 1)
+              else:
+                  block += "\n    dependencies:\n      - target: VerbatimKeyboard\n        embed: true\n"
+
+          text = text[:idx] + block + text[block_end:]
+
+          if "\n  VerbatimKeyboard:" not in text:
+              ext_block = "\n".join([
+                  "  VerbatimKeyboard:",
+                  "    type: app-extension",
+                  "    platform: iOS",
+                  '    deploymentTarget: "15.0"',
+                  "    sources:",
+                  "      - path: ios-keyboard",
+                  "        excludes:",
+                  '          - "Info.plist"',
+                  '          - "*.entitlements"',
+                  "    settings:",
+                  "      base:",
+                  "        PRODUCT_BUNDLE_IDENTIFIER: app.tryverbatim.mobile.keyboard",
+                  "        PRODUCT_NAME: VerbatimKeyboard",
+                  "        INFOPLIST_FILE: ios-keyboard/Info.plist",
+                  "        CODE_SIGN_ENTITLEMENTS: ios-keyboard/VerbatimKeyboard.entitlements",
+                  '        SWIFT_VERSION: "5.0"',
+                  '        IPHONEOS_DEPLOYMENT_TARGET: "15.0"',
+                  "        GENERATE_INFOPLIST_FILE: NO",
+                  "        APPLICATION_EXTENSION_API_ONLY: YES",
+                  "        SKIP_INSTALL: YES",
+                  '        TARGETED_DEVICE_FAMILY: "1,2"',
+              ])
+              # Insert right after `targets:` if needed, or at end of file
+              text = text.rstrip() + "\n" + ext_block + "\n"
+
+          print("=== PATCHED project.yml ===")
+          print(text)
+          open(path, "w", encoding="utf-8").write(text)
+          PY
+          (cd src-tauri/gen/apple && xcodegen generate)
+
       - name: Apply Verbatim iOS app icons
         run: |
           ICONSET=$(find src-tauri/gen/apple -type d -name "AppIcon.appiconset" | head -n 1)
@@ -55,17 +140,20 @@ jobs:
           cp -f src-tauri/icons/ios/*.png "$ICONSET/"
           ls -la "$ICONSET"
 
-      - name: Configure Info.plist (microphone + deep link + name)
+      - name: Configure Info.plist (microphone + background audio + deep link + name)
         run: |
           PLIST=$(find src-tauri/gen/apple -name "Info.plist" -path "*_iOS*" | head -n 1)
           if [ -z "$PLIST" ]; then
-            PLIST=$(find src-tauri/gen/apple -name "Info.plist" -not -path "*Tests*" | head -n 1)
+            PLIST=$(find src-tauri/gen/apple -name "Info.plist" -not -path "*Tests*" -not -path "*ios-keyboard*" | head -n 1)
           fi
           echo "Patching $PLIST"
           /usr/libexec/PlistBuddy -c "Delete :CFBundleDisplayName" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Verbatim" "$PLIST"
           /usr/libexec/PlistBuddy -c "Delete :NSMicrophoneUsageDescription" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Verbatim needs microphone access to transcribe your voice.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" "$PLIST"
           /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" "$PLIST"
@@ -147,6 +235,8 @@ jobs:
           rm -rf Payload Verbatim.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
+          echo "Embedded PlugIns:"
+          ls -la Payload/*.app/PlugIns || true
           zip -qry Verbatim.ipa Payload
           ls -lh Verbatim.ipa
 

@@ -1,7 +1,68 @@
 #[cfg(target_os = "ios")]
+unsafe extern "C" {
+    fn verbatim_ios_sync_state(
+        token: *const std::ffi::c_char,
+        device_id: *const std::ffi::c_char,
+        manual_terms_json: *const std::ffi::c_char,
+        is_dark: bool,
+        trailing_space: bool,
+    );
+    fn verbatim_ios_clear_token();
+    fn verbatim_ios_open_settings();
+    fn verbatim_ios_start_mic_session();
+}
+
+#[tauri::command]
+fn sync_ios_state(
+    token: String,
+    device_id: String,
+    manual_terms_json: String,
+    is_dark: bool,
+    trailing_space: bool,
+    clear_token: Option<bool>,
+) {
+    #[cfg(target_os = "ios")]
+    unsafe {
+        if clear_token.unwrap_or(false) {
+            verbatim_ios_clear_token();
+        }
+        let c_token = std::ffi::CString::new(token).unwrap_or_default();
+        let c_device = std::ffi::CString::new(device_id).unwrap_or_default();
+        let c_terms = std::ffi::CString::new(manual_terms_json).unwrap_or_default();
+        verbatim_ios_sync_state(
+            c_token.as_ptr(),
+            c_device.as_ptr(),
+            c_terms.as_ptr(),
+            is_dark,
+            trailing_space,
+        );
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = (token, device_id, manual_terms_json, is_dark, trailing_space, clear_token);
+}
+
+#[tauri::command]
+fn open_ios_settings() {
+    #[cfg(target_os = "ios")]
+    unsafe {
+        verbatim_ios_open_settings();
+    }
+}
+
+#[cfg(target_os = "ios")]
 fn dispatch_deep_link(app: &tauri::AppHandle, raw_url: &str) {
     use tauri::Manager;
+    if raw_url.starts_with("verbatim://dictate/start") {
+        unsafe {
+            verbatim_ios_start_mic_session();
+        }
+        return;
+    }
     if let Some(window) = app.get_webview_window("main") {
+        if raw_url.starts_with("verbatim://signin") {
+            let _ = window.eval("window.dispatchEvent(new CustomEvent('verbatim-open-signin'));");
+            return;
+        }
         let json_url = serde_json::to_string(raw_url).unwrap_or_else(|_| "\"\"".to_string());
         let js = format!(
             "window.dispatchEvent(new CustomEvent('verbatim-oauth-callback', {{ detail: {} }}));",
@@ -13,7 +74,9 @@ fn dispatch_deep_link(app: &tauri::AppHandle, raw_url: &str) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![sync_ios_state, open_ios_settings]);
 
     #[cfg(target_os = "ios")]
     let builder = builder
