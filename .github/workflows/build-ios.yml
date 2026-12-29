@@ -167,11 +167,13 @@ jobs:
           TAURI_ENV_TARGET_TRIPLE: aarch64-apple-ios
           IPHONEOS_DEPLOYMENT_TARGET: "15.0"
         run: |
-          cargo build \
+          cargo rustc \
             --manifest-path src-tauri/Cargo.toml \
             --release \
             --target aarch64-apple-ios \
-            --features tauri/custom-protocol
+            --features tauri/custom-protocol \
+            --lib \
+            --crate-type staticlib
           mkdir -p \
             src-tauri/gen/apple/Externals/arm64/release \
             src-tauri/gen/apple/Externals/arm64/Release \
