@@ -186,6 +186,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private let shared = UserDefaults(suiteName: SharedConfig.appGroup)
     private var lastHandledResult = ""
+    private let keyHaptic = UIImpactFeedbackGenerator(style: .light)
+    private let micHaptic = UIImpactFeedbackGenerator(style: .medium)
 
     private var isDark: Bool {
         if let val = shared?.object(forKey: SharedConfig.keyIsDark) as? Bool {
@@ -254,10 +256,12 @@ final class KeyboardViewController: UIInputViewController {
 
     private func setupLayout() {
         heightConstraint?.isActive = false
-        let hc = view.heightAnchor.constraint(equalToConstant: 268)
+        let hc = view.heightAnchor.constraint(equalToConstant: 274)
         hc.priority = .defaultHigh
         hc.isActive = true
         heightConstraint = hc
+        keyHaptic.prepare()
+        micHaptic.prepare()
 
         rootStack.axis = .vertical
         rootStack.spacing = 0
@@ -376,9 +380,9 @@ final class KeyboardViewController: UIInputViewController {
         bottomBar.addArrangedSubview(enterBtn)
 
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: voiceContainer.topAnchor, constant: 10),
-            header.leadingAnchor.constraint(equalTo: voiceContainer.leadingAnchor, constant: 14),
-            header.trailingAnchor.constraint(equalTo: voiceContainer.trailingAnchor, constant: -14),
+            header.topAnchor.constraint(equalTo: voiceContainer.topAnchor, constant: 12),
+            header.leadingAnchor.constraint(equalTo: voiceContainer.leadingAnchor, constant: 16),
+            header.trailingAnchor.constraint(equalTo: voiceContainer.trailingAnchor, constant: -16),
             header.heightAnchor.constraint(equalToConstant: 28),
 
             headerMark.widthAnchor.constraint(equalToConstant: 17),
@@ -389,8 +393,9 @@ final class KeyboardViewController: UIInputViewController {
             cancelPill.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             cancelPill.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
+            // Center hero stage visually between header bottom (40pt) and bottomBar top (220pt -> midpoint 130pt)
             micOuter.centerXAnchor.constraint(equalTo: voiceContainer.centerXAnchor),
-            micOuter.centerYAnchor.constraint(equalTo: voiceContainer.centerYAnchor, constant: -6),
+            micOuter.centerYAnchor.constraint(equalTo: header.bottomAnchor, constant: 72),
             micOuter.widthAnchor.constraint(equalToConstant: 96),
             micOuter.heightAnchor.constraint(equalToConstant: 96),
 
@@ -414,16 +419,16 @@ final class KeyboardViewController: UIInputViewController {
             waveformView.widthAnchor.constraint(equalToConstant: 44),
             waveformView.heightAnchor.constraint(equalToConstant: 36),
 
-            statusLabel.topAnchor.constraint(equalTo: micOuter.bottomAnchor, constant: 4),
+            statusLabel.topAnchor.constraint(equalTo: micOuter.bottomAnchor, constant: 8),
             statusLabel.centerXAnchor.constraint(equalTo: voiceContainer.centerXAnchor),
 
-            actionPill.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 6),
+            actionPill.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 8),
             actionPill.centerXAnchor.constraint(equalTo: voiceContainer.centerXAnchor),
 
             bottomBar.leadingAnchor.constraint(equalTo: voiceContainer.leadingAnchor, constant: 8),
             bottomBar.trailingAnchor.constraint(equalTo: voiceContainer.trailingAnchor, constant: -8),
-            bottomBar.bottomAnchor.constraint(equalTo: voiceContainer.bottomAnchor, constant: -8),
-            bottomBar.heightAnchor.constraint(equalToConstant: 42),
+            bottomBar.bottomAnchor.constraint(equalTo: voiceContainer.bottomAnchor, constant: -10),
+            bottomBar.heightAnchor.constraint(equalToConstant: 44),
         ])
     }
 
@@ -780,22 +785,31 @@ final class KeyboardViewController: UIInputViewController {
         openHostApp("verbatim://signin")
     }
 
+    private func triggerKeyHaptic() {
+        keyHaptic.impactOccurred()
+        keyHaptic.prepare()
+    }
+
     @objc private func switchToLetters() {
+        triggerKeyHaptic()
         mode = .letters
         updateModeUI()
     }
 
     @objc private func switchToVoice() {
+        triggerKeyHaptic()
         mode = .voice
         updateModeUI()
     }
 
     @objc private func toggleSymbols() {
+        triggerKeyHaptic()
         mode = mode == .letters ? .symbols : .letters
         rebuildKeyRows()
     }
 
     @objc private func shiftTapped() {
+        triggerKeyHaptic()
         let now = Date().timeIntervalSince1970
         if now - lastShiftTap < 0.32 {
             isCapsLocked.toggle()
@@ -809,6 +823,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func charKeyTapped(_ sender: UIButton) {
+        triggerKeyHaptic()
         guard let title = sender.title(for: .normal) else { return }
         textDocumentProxy.insertText(title)
         if mode == .letters && isShifted && !isCapsLocked {
@@ -818,18 +833,22 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func spaceTapped() {
+        triggerKeyHaptic()
         textDocumentProxy.insertText(" ")
     }
 
     @objc private func dotTapped() {
+        triggerKeyHaptic()
         textDocumentProxy.insertText(".")
     }
 
     @objc private func enterTapped() {
+        triggerKeyHaptic()
         textDocumentProxy.insertText("\n")
     }
 
     @objc private func backspaceDown() {
+        triggerKeyHaptic()
         textDocumentProxy.deleteBackward()
         stopBackspaceRepeat()
         backspaceTimer = Timer.scheduledTimer(withTimeInterval: 0.38, repeats: false) { [weak self] _ in

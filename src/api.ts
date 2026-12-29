@@ -616,7 +616,7 @@ export async function upsertCloudHistory(
     verified_terms: e.verifiedTerms,
     duration_sec: e.durationSec > 0 ? e.durationSec : null,
     device_id: e.deviceId || getDeviceId(),
-    device_name: e.deviceName || "Android",
+    device_name: e.deviceName || (window.VerbatimAndroid ? "Android" : "iPhone"),
     device_type: e.deviceType || "Phone",
     created_at: new Date(e.createdAt).toISOString(),
   }));

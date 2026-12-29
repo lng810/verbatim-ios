@@ -705,12 +705,80 @@ private final class OverlayMarkView: UIView {
                     self.sharedDefaults?.set("Nothing heard", forKey: BridgeConfig.keyError)
                 } else {
                     self.sharedDefaults?.set(text, forKey: BridgeConfig.keyResult)
+                    let durationSec = max(1.0, Double(data.count) / 32000.0)
+                    let verifiedTerms = (json["verified_terms"] as? [String]) ?? []
+                    self.syncKeyboardDictationToCloud(
+                        text: text,
+                        verifiedTerms: verifiedTerms,
+                        durationSec: durationSec,
+                        token: token,
+                        deviceId: deviceId
+                    )
                 }
                 self.sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
                 self.sharedDefaults?.synchronize()
                 self.notifyKeyboard()
             }
         }.resume()
+    }
+
+    private func syncKeyboardDictationToCloud(text: String, verifiedTerms: [String], durationSec: Double, token: String, deviceId: String) {
+        let words = text.split { $0.isWhitespace || $0.isNewline }.count
+        guard words > 0 else { return }
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        df.timeZone = TimeZone(secondsFromGMT: 0)
+        let day = df.string(from: Date())
+        let displayName = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeName = displayName.isEmpty ? "iPhone" : displayName
+
+        let iso = ISO8601DateFormatter()
+        let createdAt = iso.string(from: Date())
+
+        // 1. Update daily + device stats (/v1/sync/stats)
+        if let statsURL = URL(string: "https://spokenly-gemini-search.nglucas810.workers.dev/v1/sync/stats") {
+            var req = URLRequest(url: statsURL)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue(deviceId, forHTTPHeaderField: "X-Verbatim-Device-Id")
+            let payload: [String: Any] = [
+                "day": day,
+                "words": words,
+                "runs": 1,
+                "speech_seconds": durationSec,
+                "device_id": deviceId,
+                "device_type": "Phone",
+                "display_name": safeName,
+            ]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+            URLSession.shared.dataTask(with: req).resume()
+        }
+
+        // 2. Append to cloud history (/v1/sync/history)
+        if let histURL = URL(string: "https://spokenly-gemini-search.nglucas810.workers.dev/v1/sync/history") {
+            var req = URLRequest(url: histURL)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue(deviceId, forHTTPHeaderField: "X-Verbatim-Device-Id")
+            let entry: [String: Any] = [
+                "id": "ios-\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6))",
+                "text": text,
+                "verified_terms": verifiedTerms,
+                "duration_sec": durationSec,
+                "device_id": deviceId,
+                "device_name": safeName,
+                "device_type": "Phone",
+                "created_at": createdAt,
+            ]
+            let payload: [String: Any] = [
+                "action": "upsert",
+                "entries": [entry],
+            ]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+            URLSession.shared.dataTask(with: req).resume()
+        }
     }
 
     @objc func syncState(token: String, deviceId: String, manualTermsJson: String, isDark: Bool, trailingSpace: Bool) {
