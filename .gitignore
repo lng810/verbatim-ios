@@ -1,0 +1,26 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+src-tauri/target/
+
+# Generated native projects (Android lives locally; iOS is generated fresh on macOS runner)
+src-tauri/gen/android/
+src-tauri/gen/apple/
+
+# Local secrets & signing files (never commit)
+.env
+.env.*
+.dev.vars
+*.jks
+*.keystore
+keystore.properties
+*.p12
+*.cer
+*.mobileprovision
+*.ipa
+*.apk
+
+# Local-only scripts & notes
+publish-android-update.ps1
+ANDROID_CHANGELOG.md
+ANDROID_GUIDE.md
