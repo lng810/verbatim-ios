@@ -30,6 +30,56 @@ private enum BridgeConfig {
     static let maxDurationSec: TimeInterval = 300 // 5 minutes
 }
 
+// MARK: - Verbatim Mark for Full-Screen Overlay
+
+private final class OverlayMarkView: UIView {
+    var tint: UIColor = .white { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let sx = rect.width / 38.0
+        let sy = rect.height / 34.0
+        ctx.saveGState()
+        ctx.scaleBy(x: sx, y: sy)
+        ctx.translateBy(x: -13.0, y: -15.0)
+        ctx.setFillColor(tint.cgColor)
+
+        let left = UIBezierPath()
+        left.move(to: CGPoint(x: 27.5, y: 15.0))
+        left.addCurve(to: CGPoint(x: 13.0, y: 29.2), controlPoint1: CGPoint(x: 18.5, y: 15.0), controlPoint2: CGPoint(x: 13.0, y: 20.5))
+        left.addCurve(to: CGPoint(x: 21.7, y: 38.8), controlPoint1: CGPoint(x: 13.0, y: 35.3), controlPoint2: CGPoint(x: 17.0, y: 38.8))
+        left.addCurve(to: CGPoint(x: 28.8, y: 31.5), controlPoint1: CGPoint(x: 25.9, y: 38.8), controlPoint2: CGPoint(x: 28.8, y: 35.7))
+        left.addCurve(to: CGPoint(x: 22.0, y: 24.5), controlPoint1: CGPoint(x: 28.8, y: 27.3), controlPoint2: CGPoint(x: 25.9, y: 24.5))
+        left.addCurve(to: CGPoint(x: 18.8, y: 25.2), controlPoint1: CGPoint(x: 20.7, y: 24.5), controlPoint2: CGPoint(x: 19.6, y: 24.8))
+        left.addCurve(to: CGPoint(x: 27.5, y: 19.6), controlPoint1: CGPoint(x: 19.6, y: 21.7), controlPoint2: CGPoint(x: 22.3, y: 19.6))
+        left.close()
+        ctx.addPath(left.cgPath)
+        ctx.fillPath()
+
+        let right = UIBezierPath()
+        right.move(to: CGPoint(x: 36.5, y: 49.0))
+        right.addCurve(to: CGPoint(x: 51.0, y: 34.8), controlPoint1: CGPoint(x: 45.5, y: 49.0), controlPoint2: CGPoint(x: 51.0, y: 43.5))
+        right.addCurve(to: CGPoint(x: 42.3, y: 25.2), controlPoint1: CGPoint(x: 51.0, y: 28.7), controlPoint2: CGPoint(x: 47.0, y: 25.2))
+        right.addCurve(to: CGPoint(x: 35.2, y: 32.5), controlPoint1: CGPoint(x: 38.1, y: 25.2), controlPoint2: CGPoint(x: 35.2, y: 28.3))
+        right.addCurve(to: CGPoint(x: 42.0, y: 39.5), controlPoint1: CGPoint(x: 35.2, y: 36.7), controlPoint2: CGPoint(x: 38.1, y: 39.5))
+        right.addCurve(to: CGPoint(x: 45.2, y: 38.8), controlPoint1: CGPoint(x: 43.3, y: 39.5), controlPoint2: CGPoint(x: 44.4, y: 39.2))
+        right.addCurve(to: CGPoint(x: 36.5, y: 44.4), controlPoint1: CGPoint(x: 44.4, y: 42.3), controlPoint2: CGPoint(x: 41.7, y: 44.4))
+        right.close()
+        ctx.addPath(right.cgPath)
+        ctx.fillPath()
+
+        ctx.restoreGState()
+    }
+}
+
 @objc final class VerbatimAudioBridge: NSObject {
     @objc static let shared = VerbatimAudioBridge()
 
@@ -41,7 +91,7 @@ private enum BridgeConfig {
     private var recordingFileURL: URL?
     private var sessionActive = false
     private var isRecording = false
-    private var wakeBanner: UIView?
+    private var wakeOverlay: UIView?
 
     private override init() {
         super.init()
@@ -52,7 +102,7 @@ private enum BridgeConfig {
         if sharedDefaults?.bool(forKey: BridgeConfig.keyWakeRequested) == true {
             sharedDefaults?.set(false, forKey: BridgeConfig.keyWakeRequested)
             sharedDefaults?.synchronize()
-            startWarmSessionAndRecord()
+            startWarmSessionOnly()
         }
     }
 
@@ -61,6 +111,12 @@ private enum BridgeConfig {
             self,
             selector: #selector(handleDidBecomeActive),
             name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
             object: nil
         )
         NotificationCenter.default.addObserver(
@@ -96,6 +152,10 @@ private enum BridgeConfig {
         bootstrap()
     }
 
+    @objc private func handleDidEnterBackground() {
+        hideWakeOverlay()
+    }
+
     @objc private func handleWillTerminate() {
         heartbeatTimer?.invalidate()
         heartbeatTimer = nil
@@ -119,7 +179,6 @@ private enum BridgeConfig {
     private func activateAudioSession() -> Bool {
         let session = AVAudioSession.sharedInstance()
         do {
-            // Use .default mode without .mixWithOthers so iOS routes real mic input reliably
             try session.setCategory(
                 .playAndRecord,
                 mode: .default,
@@ -131,7 +190,7 @@ private enum BridgeConfig {
             resetIdleTimer()
             return true
         } catch {
-            sharedDefaults?.set("Mic unavailable", forKey: BridgeConfig.keyError)
+            sharedDefaults?.set("Mic error: \(error.localizedDescription)", forKey: BridgeConfig.keyError)
             sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
             sharedDefaults?.synchronize()
             notifyKeyboard()
@@ -174,95 +233,130 @@ private enum BridgeConfig {
         notifyKeyboard()
     }
 
-    private func showWakeBanner() {
+    // MARK: - Full-Screen Wake-Up Overlay
+
+    private func showWakeOverlay() {
         DispatchQueue.main.async {
-            self.wakeBanner?.removeFromSuperview()
+            self.wakeOverlay?.removeFromSuperview()
             guard let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
                   let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first else {
                 return
             }
 
-            let card = UIView()
-            card.backgroundColor = UIColor(white: 0.09, alpha: 0.96)
-            card.layer.cornerRadius = 16
-            card.layer.borderWidth = 1
-            card.layer.borderColor = UIColor(white: 1.0, alpha: 0.14).cgColor
-            card.translatesAutoresizingMaskIntoConstraints = false
+            let dark = window.traitCollection.userInterfaceStyle == .dark
+            let bg = dark ? UIColor(white: 0.04, alpha: 1.0) : UIColor(white: 0.98, alpha: 1.0)
+            let fg = dark ? UIColor.white : UIColor(white: 0.07, alpha: 1.0)
+            let muted = dark ? UIColor(white: 0.65, alpha: 1.0) : UIColor(white: 0.42, alpha: 1.0)
+            let pillBg = dark ? UIColor(white: 0.14, alpha: 1.0) : UIColor(white: 0.92, alpha: 1.0)
+
+            let overlay = UIView(frame: window.bounds)
+            overlay.backgroundColor = bg
+            overlay.alpha = 0
+            overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+
+            let mark = OverlayMarkView()
+            mark.tint = fg
+            mark.translatesAutoresizingMaskIntoConstraints = false
+
+            let badge = UIView()
+            badge.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.14)
+            badge.layer.cornerRadius = 14
+            badge.layer.borderWidth = 1
+            badge.layer.borderColor = UIColor.systemGreen.withAlphaComponent(0.32).cgColor
+            badge.translatesAutoresizingMaskIntoConstraints = false
 
             let dot = UIView()
             dot.backgroundColor = .systemGreen
-            dot.layer.cornerRadius = 4.5
+            dot.layer.cornerRadius = 4
             dot.translatesAutoresizingMaskIntoConstraints = false
 
+            let badgeText = UILabel()
+            badgeText.text = "Microphone Ready"
+            badgeText.textColor = .systemGreen
+            badgeText.font = .systemFont(ofSize: 13, weight: .semibold)
+            badgeText.translatesAutoresizingMaskIntoConstraints = false
+
+            badge.addSubview(dot)
+            badge.addSubview(badgeText)
+
             let title = UILabel()
-            title.text = "Mic session active"
-            title.textColor = .white
-            title.font = .systemFont(ofSize: 15, weight: .semibold)
+            title.text = "Switch back to your app"
+            title.textColor = fg
+            title.font = .systemFont(ofSize: 26, weight: .bold)
+            title.textAlignment = .center
             title.translatesAutoresizingMaskIntoConstraints = false
 
             let subtitle = UILabel()
-            subtitle.text = "Tap \u{2039} at the top-left to go back to your app and dictate right from the keyboard."
-            subtitle.textColor = UIColor(white: 0.78, alpha: 1)
-            subtitle.font = .systemFont(ofSize: 13, weight: .regular)
+            subtitle.text = "Your mic session is now active for the next 10 minutes.\n\nSwipe back using the bottom bar (or tap \u{2039} if shown) to dictate right from the Verbatim keyboard without leaving your app."
+            subtitle.textColor = muted
+            subtitle.font = .systemFont(ofSize: 15, weight: .regular)
+            subtitle.textAlignment = .center
             subtitle.numberOfLines = 0
             subtitle.translatesAutoresizingMaskIntoConstraints = false
 
-            let dismiss = UIButton(type: .system)
-            dismiss.setTitle("Hide", for: .normal)
-            dismiss.setTitleColor(.white, for: .normal)
-            dismiss.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
-            dismiss.backgroundColor = UIColor(white: 1.0, alpha: 0.14)
-            dismiss.layer.cornerRadius = 10
-            dismiss.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
-            dismiss.addTarget(self, action: #selector(self.hideWakeBanner), for: .touchUpInside)
-            dismiss.translatesAutoresizingMaskIntoConstraints = false
+            let dismissBtn = UIButton(type: .system)
+            dismissBtn.setTitle("Stay in Verbatim", for: .normal)
+            dismissBtn.setTitleColor(fg, for: .normal)
+            dismissBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+            dismissBtn.backgroundColor = pillBg
+            dismissBtn.layer.cornerRadius = 14
+            dismissBtn.contentEdgeInsets = UIEdgeInsets(top: 14, left: 26, bottom: 14, right: 26)
+            dismissBtn.addTarget(self, action: #selector(self.hideWakeOverlay), for: .touchUpInside)
+            dismissBtn.translatesAutoresizingMaskIntoConstraints = false
 
-            card.addSubview(dot)
-            card.addSubview(title)
-            card.addSubview(subtitle)
-            card.addSubview(dismiss)
-            window.addSubview(card)
+            let centerStack = UIStackView(arrangedSubviews: [mark, badge, title, subtitle])
+            centerStack.axis = .vertical
+            centerStack.alignment = .center
+            centerStack.spacing = 18
+            centerStack.setCustomSpacing(24, after: mark)
+            centerStack.setCustomSpacing(10, after: title)
+            centerStack.translatesAutoresizingMaskIntoConstraints = false
+
+            overlay.addSubview(centerStack)
+            overlay.addSubview(dismissBtn)
+            window.addSubview(overlay)
 
             NSLayoutConstraint.activate([
-                card.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor, constant: 12),
-                card.leadingAnchor.constraint(equalTo: window.leadingAnchor, constant: 16),
-                card.trailingAnchor.constraint(equalTo: window.trailingAnchor, constant: -16),
+                mark.widthAnchor.constraint(equalToConstant: 48),
+                mark.heightAnchor.constraint(equalToConstant: 43),
 
-                dot.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
-                dot.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-                dot.widthAnchor.constraint(equalToConstant: 9),
-                dot.heightAnchor.constraint(equalToConstant: 9),
+                dot.leadingAnchor.constraint(equalTo: badge.leadingAnchor, constant: 12),
+                dot.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
+                dot.widthAnchor.constraint(equalToConstant: 8),
+                dot.heightAnchor.constraint(equalToConstant: 8),
 
-                title.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
-                title.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
+                badgeText.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
+                badgeText.trailingAnchor.constraint(equalTo: badge.trailingAnchor, constant: -12),
+                badgeText.topAnchor.constraint(equalTo: badge.topAnchor, constant: 7),
+                badgeText.bottomAnchor.constraint(equalTo: badge.bottomAnchor, constant: -7),
 
-                dismiss.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-                dismiss.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+                centerStack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor, constant: -24),
+                centerStack.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 32),
+                centerStack.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -32),
 
-                subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
-                subtitle.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
-                subtitle.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
-                subtitle.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+                dismissBtn.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                dismissBtn.bottomAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.bottomAnchor, constant: -28),
             ])
 
-            self.wakeBanner = card
-            DispatchQueue.main.asyncAfter(deadline: .now() + 9.0) { [weak self, weak card] in
-                guard let card = card, self?.wakeBanner === card else { return }
-                self?.hideWakeBanner()
+            self.wakeOverlay = overlay
+            UIView.animate(withDuration: 0.2) {
+                overlay.alpha = 1
             }
         }
     }
 
-    @objc private func hideWakeBanner() {
+    @objc private func hideWakeOverlay() {
+        guard let overlay = wakeOverlay else { return }
+        wakeOverlay = nil
         UIView.animate(withDuration: 0.2, animations: {
-            self.wakeBanner?.alpha = 0
+            overlay.alpha = 0
         }) { _ in
-            self.wakeBanner?.removeFromSuperview()
-            self.wakeBanner = nil
+            overlay.removeFromSuperview()
         }
     }
 
-    func startWarmSessionAndRecord() {
+    // Warm up the mic session cleanly without starting a premature recording mid-app-switch
+    func startWarmSessionOnly() {
         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -274,8 +368,11 @@ private enum BridgeConfig {
                     return
                 }
                 if self.activateAudioSession() {
-                    self.showWakeBanner()
-                    self.startRecording()
+                    self.sharedDefaults?.removeObject(forKey: BridgeConfig.keyError)
+                    self.sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
+                    self.sharedDefaults?.synchronize()
+                    self.notifyKeyboard()
+                    self.showWakeOverlay()
                 }
             }
         }
@@ -331,7 +428,7 @@ private enum BridgeConfig {
                 }
             }
         } catch {
-            sharedDefaults?.set("Could not start recording", forKey: BridgeConfig.keyError)
+            sharedDefaults?.set("Mic start error: \(error.localizedDescription)", forKey: BridgeConfig.keyError)
             sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
             sharedDefaults?.synchronize()
             notifyKeyboard()
@@ -370,9 +467,8 @@ private enum BridgeConfig {
         notifyKeyboard()
 
         guard let fileURL = recordingFileURL,
-              let audioData = try? Data(contentsOf: fileURL),
-              audioData.count > 1000 else {
-            sharedDefaults?.set("No audio captured", forKey: BridgeConfig.keyError)
+              let audioData = try? Data(contentsOf: fileURL) else {
+            sharedDefaults?.set("No audio file captured", forKey: BridgeConfig.keyError)
             sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
             sharedDefaults?.synchronize()
             notifyKeyboard()
@@ -380,6 +476,14 @@ private enum BridgeConfig {
         }
         try? FileManager.default.removeItem(at: fileURL)
         recordingFileURL = nil
+
+        guard audioData.count > 1200 else {
+            sharedDefaults?.set("Too short — try speaking longer", forKey: BridgeConfig.keyError)
+            sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
+            sharedDefaults?.synchronize()
+            notifyKeyboard()
+            return
+        }
 
         let token = (sharedDefaults?.string(forKey: BridgeConfig.keyToken) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let deviceId = (sharedDefaults?.string(forKey: BridgeConfig.keyDeviceId) ?? "ios-device").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -396,11 +500,28 @@ private enum BridgeConfig {
         uploadAudio(data: audioData, token: token, deviceId: deviceId, manualTerms: manualTerms)
     }
 
+    private func extractErrorMessage(from data: Data?, status: Int) -> String {
+        if let data = data,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let errObj = json["error"] as? [String: Any], let msg = errObj["message"] as? String, !msg.isEmpty {
+                return String(msg.prefix(64))
+            }
+            if let errStr = json["error"] as? String, !errStr.isEmpty {
+                return String(errStr.prefix(64))
+            }
+            if let msg = json["message"] as? String, !msg.isEmpty {
+                return String(msg.prefix(64))
+            }
+        }
+        return "Server error (\(status))"
+    }
+
     private func uploadAudio(data: Data, token: String, deviceId: String, manualTerms: String) {
         guard let url = URL(string: BridgeConfig.workerURL) else { return }
         let boundary = "VerbatimBoundary-\(UUID().uuidString)"
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = 45
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue(deviceId, forHTTPHeaderField: "X-Verbatim-Device-Id")
@@ -421,17 +542,31 @@ private enum BridgeConfig {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 if let err = err {
-                    self.sharedDefaults?.set("Network error: \(err.localizedDescription)", forKey: BridgeConfig.keyError)
+                    self.sharedDefaults?.set("Network: \(err.localizedDescription)", forKey: BridgeConfig.keyError)
                     self.sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
                     self.sharedDefaults?.synchronize()
                     self.notifyKeyboard()
                     return
                 }
-                guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                      let respData = respData,
+                guard let http = resp as? HTTPURLResponse else {
+                    self.sharedDefaults?.set("No server response", forKey: BridgeConfig.keyError)
+                    self.sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
+                    self.sharedDefaults?.synchronize()
+                    self.notifyKeyboard()
+                    return
+                }
+                guard (200..<300).contains(http.statusCode) else {
+                    let msg = self.extractErrorMessage(from: respData, status: http.statusCode)
+                    self.sharedDefaults?.set(msg, forKey: BridgeConfig.keyError)
+                    self.sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
+                    self.sharedDefaults?.synchronize()
+                    self.notifyKeyboard()
+                    return
+                }
+                guard let respData = respData,
                       let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
                       let text = (json["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) else {
-                    self.sharedDefaults?.set("Transcription failed", forKey: BridgeConfig.keyError)
+                    self.sharedDefaults?.set("Bad server response (\(http.statusCode))", forKey: BridgeConfig.keyError)
                     self.sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
                     self.sharedDefaults?.synchronize()
                     self.notifyKeyboard()
@@ -508,6 +643,6 @@ public func verbatim_ios_open_settings() {
 @_cdecl("verbatim_ios_start_mic_session")
 public func verbatim_ios_start_mic_session() {
     DispatchQueue.main.async {
-        VerbatimAudioBridge.shared.startWarmSessionAndRecord()
+        VerbatimAudioBridge.shared.startWarmSessionOnly()
     }
 }
