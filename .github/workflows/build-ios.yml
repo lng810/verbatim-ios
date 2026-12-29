@@ -61,19 +61,62 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string verbatim" "$PLIST"
 
+      - name: Build Rust static library (iOS arm64 release)
+        env:
+          TAURI_ENV_PLATFORM: iOS
+          TAURI_ENV_TARGET_TRIPLE: aarch64-apple-ios
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        run: |
+          cargo build \
+            --manifest-path src-tauri/Cargo.toml \
+            --release \
+            --target aarch64-apple-ios \
+            --features tauri/custom-protocol
+          mkdir -p \
+            src-tauri/gen/apple/Externals/arm64/release \
+            src-tauri/gen/apple/Externals/arm64/Release \
+            src-tauri/gen/apple/Externals/arm64/debug
+          cp src-tauri/target/aarch64-apple-ios/release/libverbatim_mobile_lib.a src-tauri/gen/apple/Externals/arm64/release/libapp.a
+          cp src-tauri/target/aarch64-apple-ios/release/libverbatim_mobile_lib.a src-tauri/gen/apple/Externals/arm64/Release/libapp.a
+          cp src-tauri/target/aarch64-apple-ios/release/libverbatim_mobile_lib.a src-tauri/gen/apple/Externals/arm64/debug/libapp.a
+          ls -lh src-tauri/gen/apple/Externals/arm64/release/libapp.a
+
       - name: Build unsigned Release .app
         run: |
           PROJ=$(find src-tauri/gen/apple -maxdepth 2 -name "*.xcodeproj" | head -n 1)
           echo "Using Xcode project: $PROJ"
+          # Replace Tauri's xcode-script phase (which requires cli-options-server.json) with a no-op since we prebuilt libapp.a above.
+          python3 - "$PROJ/project.pbxproj" <<'PY'
+          import re, sys
+          path = sys.argv[1]
+          text = open(path, "r", encoding="utf-8").read()
+          new_text, count = re.subn(
+              r'(shellScript = ")[^"]*xcode-script[^"]*(";\s*)',
+              r'\1echo \\"Using prebuilt libapp.a\\";\n\2',
+              text,
+          )
+          print(f"Patched {count} Build Rust Code script phase(s) in {path}")
+          if count == 0:
+              for line in text.splitlines():
+                  if "libapp.a" in line or "xcode-script" in line or "shellScript" in line:
+                      print("  ", line[:140])
+          open(path, "w", encoding="utf-8").write(new_text)
+          PY
+
           SCHEME=$(xcodebuild -list -project "$PROJ" | awk '/Schemes:/{flag=1; next} flag && NF{print $1}' | grep -i '_iOS$' | head -n 1)
           if [ -z "$SCHEME" ]; then
             SCHEME=$(xcodebuild -list -project "$PROJ" | awk '/Schemes:/{flag=1; next} flag && NF{print $1}' | head -n 1)
           fi
-          echo "Using scheme: $SCHEME"
+          CONFIG=$(xcodebuild -list -project "$PROJ" | awk '/Build Configurations:/{flag=1; next} flag && NF{print $1}' | grep -i '^release$' | head -n 1)
+          if [ -z "$CONFIG" ]; then
+            CONFIG="Release"
+          fi
+          echo "Using scheme: $SCHEME | configuration: $CONFIG"
+
           xcodebuild \
             -project "$PROJ" \
             -scheme "$SCHEME" \
-            -configuration Release \
+            -configuration "$CONFIG" \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -derivedDataPath build \
@@ -85,7 +128,7 @@ jobs:
 
       - name: Package unsigned Verbatim.ipa
         run: |
-          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          APP_PATH=$(find build/Build/Products -maxdepth 2 -name "*.app" | head -n 1)
           if [ -z "$APP_PATH" ]; then
             echo "ERROR: Built .app not found!"
             find build/Build/Products -maxdepth 3
