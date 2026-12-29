@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths-ignore:
       - "**.md"
+      - "apps.json"
   workflow_dispatch:
 
 permissions:
@@ -266,3 +267,67 @@ jobs:
           body: "Unsigned iOS test build (`Verbatim.ipa`) generated automatically from `main` for sideloading via RyukSign / Feather."
           files: Verbatim.ipa
           make_latest: "true"
+
+      - name: Update RyukSign source (apps.json)
+        run: |
+          python3 - "${{ steps.meta.outputs.version }}" "${{ steps.meta.outputs.tag }}" <<'PY'
+          import datetime, json, os, sys
+          version, tag = sys.argv[1], sys.argv[2]
+          size = os.path.getsize("Verbatim.ipa")
+          today = datetime.date.today().isoformat()
+          url = f"https://github.com/lng810/verbatim-ios/releases/download/{tag}/Verbatim.ipa"
+          desc = f"From lng810/verbatim-ios release {tag}."
+
+          path = "apps.json"
+          if os.path.exists(path):
+              data = json.load(open(path, "r", encoding="utf-8"))
+          else:
+              data = {
+                  "name": "Verbatim iOS",
+                  "identifier": "app.tryverbatim.source",
+                  "subtitle": "Voice dictation with web-verified spellings.",
+                  "description": "Auto-updated iOS test builds (unsigned IPA) for Verbatim.",
+                  "iconURL": "https://raw.githubusercontent.com/lng810/verbatim-ios/main/src-tauri/icons/128x128@2x.png",
+                  "sourceURL": "https://raw.githubusercontent.com/lng810/verbatim-ios/refs/heads/main/apps.json",
+                  "apps": [],
+                  "userInfo": {},
+              }
+
+          new_ver = {
+              "version": version,
+              "date": today,
+              "localizedDescription": desc,
+              "downloadURL": url,
+              "size": size,
+          }
+          prev_versions = []
+          if data.get("apps"):
+              prev_versions = [v for v in data["apps"][0].get("versions", []) if v.get("version") != version]
+          versions = [new_ver] + prev_versions[:4]
+
+          data["apps"] = [
+              {
+                  "name": "Verbatim",
+                  "bundleIdentifier": "app.tryverbatim.mobile",
+                  "developerName": "Verbatim",
+                  "subtitle": "Voice dictation with web-verified spellings.",
+                  "localizedDescription": "Verbatim iOS test build (unsigned IPA) built automatically via GitHub Actions.",
+                  "iconURL": "https://raw.githubusercontent.com/lng810/verbatim-ios/main/src-tauri/icons/128x128@2x.png",
+                  "tintColor": "18181B",
+                  "version": version,
+                  "versionDate": today,
+                  "versionDescription": desc,
+                  "downloadURL": url,
+                  "size": size,
+                  "minOSVersion": "15.0",
+                  "versions": versions,
+              }
+          ]
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add apps.json
+          git diff --cached --quiet || (git commit -m "Update apps.json to v${{ steps.meta.outputs.version }} [skip ci]" && git push origin main)
