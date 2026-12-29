@@ -10,6 +10,24 @@ unsafe extern "C" {
     fn verbatim_ios_clear_token();
     fn verbatim_ios_open_settings();
     fn verbatim_ios_start_mic_session();
+    fn verbatim_ios_get_token() -> *mut std::ffi::c_char;
+    fn verbatim_ios_free_string(ptr: *mut std::ffi::c_char);
+}
+
+#[tauri::command]
+fn get_ios_session_token() -> String {
+    #[cfg(target_os = "ios")]
+    unsafe {
+        let ptr = verbatim_ios_get_token();
+        if ptr.is_null() {
+            return String::new();
+        }
+        let s = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        verbatim_ios_free_string(ptr);
+        return s;
+    }
+    #[cfg(not(target_os = "ios"))]
+    String::new()
 }
 
 #[tauri::command]
@@ -76,7 +94,7 @@ fn dispatch_deep_link(app: &tauri::AppHandle, raw_url: &str) {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![sync_ios_state, open_ios_settings]);
+        .invoke_handler(tauri::generate_handler![sync_ios_state, get_ios_session_token, open_ios_settings]);
 
     #[cfg(target_os = "ios")]
     let builder = builder

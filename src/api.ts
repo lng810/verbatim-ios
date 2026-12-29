@@ -482,7 +482,29 @@ async function apiJsonRequest(
   return { status: res.status, ok: res.ok, text: await res.text() };
 }
 
+export async function restoreIosSessionIfNeeded(): Promise<string> {
+  if (window.VerbatimAndroid) return getSessionToken() || "";
+  const existing = getSessionToken() || "";
+  if (existing) return existing;
+  try {
+    const inv = (window as unknown as {
+      __TAURI_INTERNALS__?: { invoke?: (c: string, a?: Record<string, unknown>) => Promise<unknown> };
+    }).__TAURI_INTERNALS__?.invoke;
+    if (typeof inv === "function") {
+      const saved = String((await inv("get_ios_session_token")) || "").trim();
+      if (saved) {
+        localStorage.setItem(TOKEN_KEY, saved);
+        return saved;
+      }
+    }
+  } catch {}
+  return "";
+}
+
 export async function fetchAuthMe(): Promise<AuthSession | null> {
+  if (!getSessionToken()) {
+    await restoreIosSessionIfNeeded();
+  }
   if (!getSessionToken()) return null;
   const res = await apiJsonRequest("GET", "/auth/me");
   if (res.status === 401) {

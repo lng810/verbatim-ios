@@ -80,17 +80,31 @@ private final class OverlayMarkView: UIView {
     }
 }
 
+// MARK: - Persistent Background Audio Engine (AVAudioEngine)
+
 @objc final class VerbatimAudioBridge: NSObject {
     @objc static let shared = VerbatimAudioBridge()
 
     private let sharedDefaults = UserDefaults(suiteName: BridgeConfig.appGroup)
-    private var recorder: AVAudioRecorder?
-    private var meterTimer: Timer?
+    private let engine = AVAudioEngine()
+    private var converter: AVAudioConverter?
+    private let targetFormat = AVAudioFormat(
+        commonFormat: .pcmFormatInt16,
+        sampleRate: 16000.0,
+        channels: 1,
+        interleaved: true
+    )!
+
+    private let bufferLock = NSLock()
+    private var pcmData = Data()
+    private var isCapturing = false
+    private var engineRunning = false
+    private var tapInstalled = false
+    private var lastLevelPush: TimeInterval = 0
+
     private var heartbeatTimer: Timer?
     private var idleTimer: Timer?
-    private var recordingFileURL: URL?
-    private var sessionActive = false
-    private var isRecording = false
+    private var maxTimer: Timer?
     private var wakeOverlay: UIView?
 
     private override init() {
@@ -132,7 +146,7 @@ private final class OverlayMarkView: UIView {
         CFNotificationCenterAddObserver(center, observer, { _, obs, _, _, _ in
             guard let obs = obs else { return }
             let bridge = Unmanaged<VerbatimAudioBridge>.fromOpaque(obs).takeUnretainedValue()
-            DispatchQueue.main.async { bridge.startRecording() }
+            DispatchQueue.main.async { bridge.startCapturing() }
         }, BridgeConfig.notifyStart, nil, .deliverImmediately)
 
         CFNotificationCenterAddObserver(center, observer, { _, obs, _, _, _ in
@@ -144,7 +158,7 @@ private final class OverlayMarkView: UIView {
         CFNotificationCenterAddObserver(center, observer, { _, obs, _, _, _ in
             guard let obs = obs else { return }
             let bridge = Unmanaged<VerbatimAudioBridge>.fromOpaque(obs).takeUnretainedValue()
-            DispatchQueue.main.async { bridge.cancelRecording() }
+            DispatchQueue.main.async { bridge.cancelCapturing() }
         }, BridgeConfig.notifyCancel, nil, .deliverImmediately)
     }
 
@@ -157,8 +171,7 @@ private final class OverlayMarkView: UIView {
     }
 
     @objc private func handleWillTerminate() {
-        heartbeatTimer?.invalidate()
-        heartbeatTimer = nil
+        stopEngine()
         sharedDefaults?.set(false, forKey: BridgeConfig.keyMicWarm)
         sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
         sharedDefaults?.set(0, forKey: BridgeConfig.keyHeartbeat)
@@ -176,7 +189,13 @@ private final class OverlayMarkView: UIView {
         )
     }
 
-    private func activateAudioSession() -> Bool {
+    // Start AVAudioEngine once in the foreground so background capture never fails with "Could not start mic"
+    private func startEngineIfNeeded() -> Bool {
+        if engineRunning && engine.isRunning {
+            startHeartbeat()
+            resetIdleTimer()
+            return true
+        }
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(
@@ -185,12 +204,36 @@ private final class OverlayMarkView: UIView {
                 options: [.defaultToSpeaker, .allowBluetooth]
             )
             try session.setActive(true, options: [])
-            sessionActive = true
+
+            let input = engine.inputNode
+            let inputFormat = input.outputFormat(forBus: 0)
+            guard inputFormat.sampleRate > 0 && inputFormat.channelCount > 0 else {
+                sharedDefaults?.set("Mic input unavailable", forKey: BridgeConfig.keyError)
+                sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
+                sharedDefaults?.synchronize()
+                notifyKeyboard()
+                return false
+            }
+
+            if tapInstalled {
+                input.removeTap(onBus: 0)
+                tapInstalled = false
+            }
+            converter = AVAudioConverter(from: inputFormat, to: targetFormat)
+
+            input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
+                self?.processIncomingBuffer(buffer)
+            }
+            tapInstalled = true
+
+            engine.prepare()
+            try engine.start()
+            engineRunning = true
             startHeartbeat()
             resetIdleTimer()
             return true
         } catch {
-            sharedDefaults?.set("Mic error: \(error.localizedDescription)", forKey: BridgeConfig.keyError)
+            sharedDefaults?.set("Mic start error: \(error.localizedDescription)", forKey: BridgeConfig.keyError)
             sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
             sharedDefaults?.synchronize()
             notifyKeyboard()
@@ -198,10 +241,111 @@ private final class OverlayMarkView: UIView {
         }
     }
 
+    private func stopEngine() {
+        heartbeatTimer?.invalidate()
+        heartbeatTimer = nil
+        idleTimer?.invalidate()
+        idleTimer = nil
+        maxTimer?.invalidate()
+        maxTimer = nil
+
+        bufferLock.lock()
+        isCapturing = false
+        pcmData.removeAll(keepingCapacity: false)
+        bufferLock.unlock()
+
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        if engine.isRunning {
+            engine.stop()
+        }
+        engineRunning = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func processIncomingBuffer(_ buffer: AVAudioPCMBuffer) {
+        bufferLock.lock()
+        let capturing = isCapturing
+        bufferLock.unlock()
+        guard capturing, let converter = converter else { return }
+
+        let ratio = targetFormat.sampleRate / max(buffer.format.sampleRate, 1.0)
+        let outFrames = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
+        guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outFrames) else { return }
+
+        var error: NSError?
+        var provided = false
+        let status = converter.convert(to: outBuffer, error: &error) { _, outStatus in
+            if provided {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            provided = true
+            outStatus.pointee = .haveData
+            return buffer
+        }
+
+        guard status != .error, error == nil, let channelData = outBuffer.int16ChannelData else { return }
+        let frameCount = Int(outBuffer.frameLength)
+        guard frameCount > 0 else { return }
+        let samples = channelData[0]
+
+        // Compute normalized RMS level for the keyboard's live waveform
+        var sumSq: Float = 0
+        for i in 0..<frameCount {
+            let s = Float(samples[i]) / 32768.0
+            sumSq += s * s
+        }
+        let rms = sqrt(sumSq / Float(frameCount))
+        let level = max(0.0, min(1.0, (rms - 0.01) * 8.0))
+
+        let byteCount = frameCount * MemoryLayout<Int16>.size
+        bufferLock.lock()
+        if isCapturing {
+            pcmData.append(Data(bytes: samples, count: byteCount))
+        }
+        bufferLock.unlock()
+
+        let now = Date().timeIntervalSince1970
+        if now - lastLevelPush >= 0.075 {
+            lastLevelPush = now
+            sharedDefaults?.set(level, forKey: BridgeConfig.keyLevel)
+        }
+    }
+
+    private func makeWavData(from pcm: Data) -> Data {
+        let sampleRate: UInt32 = 16000
+        let channels: UInt16 = 1
+        let bitsPerSample: UInt16 = 16
+        let byteRate: UInt32 = sampleRate * UInt32(channels) * UInt32(bitsPerSample / 8)
+        let blockAlign: UInt16 = channels * (bitsPerSample / 8)
+        let dataSize = UInt32(pcm.count)
+        let riffSize = UInt32(36) + dataSize
+
+        var wav = Data(capacity: 44 + pcm.count)
+        wav.append(contentsOf: "RIFF".utf8)
+        wav.append(contentsOf: withUnsafeBytes(of: riffSize.littleEndian) { Array($0) })
+        wav.append(contentsOf: "WAVE".utf8)
+        wav.append(contentsOf: "fmt ".utf8)
+        wav.append(contentsOf: withUnsafeBytes(of: UInt32(16).littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: UInt16(1).littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: channels.littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: sampleRate.littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: byteRate.littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: blockAlign.littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: bitsPerSample.littleEndian) { Array($0) })
+        wav.append(contentsOf: "data".utf8)
+        wav.append(contentsOf: withUnsafeBytes(of: dataSize.littleEndian) { Array($0) })
+        wav.append(pcm)
+        return wav
+    }
+
     private func startHeartbeat() {
         heartbeatTimer?.invalidate()
         let writeBeat = { [weak self] in
-            guard let self = self, self.sessionActive else { return }
+            guard let self = self, self.engineRunning, self.engine.isRunning else { return }
             self.sharedDefaults?.set(true, forKey: BridgeConfig.keyMicWarm)
             self.sharedDefaults?.set(Date().timeIntervalSince1970, forKey: BridgeConfig.keyHeartbeat)
             self.sharedDefaults?.synchronize()
@@ -220,16 +364,14 @@ private final class OverlayMarkView: UIView {
     }
 
     private func endWarmSession() {
-        guard !isRecording else { return }
-        sessionActive = false
-        heartbeatTimer?.invalidate()
-        heartbeatTimer = nil
-        idleTimer?.invalidate()
-        idleTimer = nil
+        bufferLock.lock()
+        let capturing = isCapturing
+        bufferLock.unlock()
+        guard !capturing else { return }
+        stopEngine()
         sharedDefaults?.set(false, forKey: BridgeConfig.keyMicWarm)
         sharedDefaults?.set(0, forKey: BridgeConfig.keyHeartbeat)
         sharedDefaults?.synchronize()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         notifyKeyboard()
     }
 
@@ -287,7 +429,7 @@ private final class OverlayMarkView: UIView {
             title.translatesAutoresizingMaskIntoConstraints = false
 
             let subtitle = UILabel()
-            subtitle.text = "Your mic session is now active for the next 10 minutes.\n\nSwipe back using the bottom bar (or tap \u{2039} if shown) to dictate right from the Verbatim keyboard without leaving your app."
+            subtitle.text = "Your mic is active for the next 10 minutes.\n\nSwipe back on the bottom bar (or tap \u{2039} if shown) to dictate straight from the Verbatim keyboard."
             subtitle.textColor = muted
             subtitle.font = .systemFont(ofSize: 15, weight: .regular)
             subtitle.textAlignment = .center
@@ -355,7 +497,8 @@ private final class OverlayMarkView: UIView {
         }
     }
 
-    // Warm up the mic session cleanly without starting a premature recording mid-app-switch
+    // MARK: - Capture Lifecycle
+
     func startWarmSessionOnly() {
         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
             DispatchQueue.main.async {
@@ -367,7 +510,7 @@ private final class OverlayMarkView: UIView {
                     self.notifyKeyboard()
                     return
                 }
-                if self.activateAudioSession() {
+                if self.startEngineIfNeeded() {
                     self.sharedDefaults?.removeObject(forKey: BridgeConfig.keyError)
                     self.sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
                     self.sharedDefaults?.synchronize()
@@ -378,73 +521,39 @@ private final class OverlayMarkView: UIView {
         }
     }
 
-    func startRecording() {
-        if !sessionActive {
-            guard activateAudioSession() else { return }
+    func startCapturing() {
+        if !engineRunning || !engine.isRunning {
+            guard startEngineIfNeeded() else { return }
         }
-        if isRecording { return }
         resetIdleTimer()
 
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("verbatim-ios-\(Int(Date().timeIntervalSince1970)).m4a")
-        let settings: [String: Any] = [
-            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 16000.0,
-            AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 32000,
-            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-        ]
-        do {
-            let rec = try AVAudioRecorder(url: url, settings: settings)
-            rec.isMeteringEnabled = true
-            rec.prepareToRecord()
-            let startedOk = rec.record()
-            guard startedOk else {
-                sharedDefaults?.set("Could not start mic", forKey: BridgeConfig.keyError)
-                sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
-                sharedDefaults?.synchronize()
-                notifyKeyboard()
-                return
-            }
-            recorder = rec
-            recordingFileURL = url
-            isRecording = true
+        bufferLock.lock()
+        pcmData.removeAll(keepingCapacity: true)
+        isCapturing = true
+        bufferLock.unlock()
 
-            sharedDefaults?.removeObject(forKey: BridgeConfig.keyError)
-            sharedDefaults?.set("listening", forKey: BridgeConfig.keyState)
-            sharedDefaults?.set(Date().timeIntervalSince1970, forKey: BridgeConfig.keyStartedAt)
-            sharedDefaults?.synchronize()
-            notifyKeyboard()
+        sharedDefaults?.removeObject(forKey: BridgeConfig.keyError)
+        sharedDefaults?.set("listening", forKey: BridgeConfig.keyState)
+        sharedDefaults?.set(Date().timeIntervalSince1970, forKey: BridgeConfig.keyStartedAt)
+        sharedDefaults?.set(0, forKey: BridgeConfig.keyLevel)
+        sharedDefaults?.synchronize()
+        notifyKeyboard()
 
-            meterTimer?.invalidate()
-            meterTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
-                guard let self = self, let rec = self.recorder, self.isRecording else { return }
-                rec.updateMeters()
-                let power = rec.averagePower(forChannel: 0) // -160 .. 0 dB
-                let normalized = max(0.0, min(1.0, (power + 52.0) / 48.0))
-                self.sharedDefaults?.set(normalized, forKey: BridgeConfig.keyLevel)
-                let started = self.sharedDefaults?.double(forKey: BridgeConfig.keyStartedAt) ?? 0
-                if started > 0 && Date().timeIntervalSince1970 - started >= BridgeConfig.maxDurationSec {
-                    self.stopAndTranscribe()
-                }
-            }
-        } catch {
-            sharedDefaults?.set("Mic start error: \(error.localizedDescription)", forKey: BridgeConfig.keyError)
-            sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
-            sharedDefaults?.synchronize()
-            notifyKeyboard()
+        maxTimer?.invalidate()
+        maxTimer = Timer.scheduledTimer(withTimeInterval: BridgeConfig.maxDurationSec, repeats: false) { [weak self] _ in
+            self?.stopAndTranscribe()
         }
     }
 
-    func cancelRecording() {
-        meterTimer?.invalidate()
-        meterTimer = nil
-        recorder?.stop()
-        recorder = nil
-        isRecording = false
-        if let url = recordingFileURL {
-            try? FileManager.default.removeItem(at: url)
-            recordingFileURL = nil
-        }
+    func cancelCapturing() {
+        maxTimer?.invalidate()
+        maxTimer = nil
+
+        bufferLock.lock()
+        isCapturing = false
+        pcmData.removeAll(keepingCapacity: false)
+        bufferLock.unlock()
+
         sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
         sharedDefaults?.set(0, forKey: BridgeConfig.keyLevel)
         sharedDefaults?.synchronize()
@@ -453,12 +562,17 @@ private final class OverlayMarkView: UIView {
     }
 
     func stopAndTranscribe() {
-        guard isRecording else { return }
-        meterTimer?.invalidate()
-        meterTimer = nil
-        recorder?.stop()
-        recorder = nil
-        isRecording = false
+        maxTimer?.invalidate()
+        maxTimer = nil
+
+        bufferLock.lock()
+        let wasCapturing = isCapturing
+        isCapturing = false
+        let captured = pcmData
+        pcmData.removeAll(keepingCapacity: false)
+        bufferLock.unlock()
+
+        guard wasCapturing else { return }
         resetIdleTimer()
 
         sharedDefaults?.set("transcribing", forKey: BridgeConfig.keyState)
@@ -466,18 +580,8 @@ private final class OverlayMarkView: UIView {
         sharedDefaults?.synchronize()
         notifyKeyboard()
 
-        guard let fileURL = recordingFileURL,
-              let audioData = try? Data(contentsOf: fileURL) else {
-            sharedDefaults?.set("No audio file captured", forKey: BridgeConfig.keyError)
-            sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
-            sharedDefaults?.synchronize()
-            notifyKeyboard()
-            return
-        }
-        try? FileManager.default.removeItem(at: fileURL)
-        recordingFileURL = nil
-
-        guard audioData.count > 1200 else {
+        // 16kHz 16-bit mono = 32,000 bytes/sec -> require at least ~0.2s of audio
+        guard captured.count >= 6400 else {
             sharedDefaults?.set("Too short — try speaking longer", forKey: BridgeConfig.keyError)
             sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
             sharedDefaults?.synchronize()
@@ -497,7 +601,8 @@ private final class OverlayMarkView: UIView {
             return
         }
 
-        uploadAudio(data: audioData, token: token, deviceId: deviceId, manualTerms: manualTerms)
+        let wavData = makeWavData(from: captured)
+        uploadAudio(data: wavData, token: token, deviceId: deviceId, manualTerms: manualTerms)
     }
 
     private func extractErrorMessage(from data: Data?, status: Int) -> String {
@@ -529,8 +634,8 @@ private final class OverlayMarkView: UIView {
         var body = Data()
         func append(_ s: String) { body.append(s.data(using: .utf8)!) }
         append("--\(boundary)\r\n")
-        append("Content-Disposition: form-data; name=\"file\"; filename=\"dictation.m4a\"\r\n")
-        append("Content-Type: audio/mp4\r\n\r\n")
+        append("Content-Disposition: form-data; name=\"file\"; filename=\"dictation.wav\"\r\n")
+        append("Content-Type: audio/wav\r\n\r\n")
         body.append(data)
         append("\r\n--\(boundary)\r\n")
         append("Content-Disposition: form-data; name=\"manual_terms\"\r\n\r\n")
@@ -595,6 +700,10 @@ private final class OverlayMarkView: UIView {
         sharedDefaults?.synchronize()
     }
 
+    @objc func savedToken() -> String {
+        return (sharedDefaults?.string(forKey: BridgeConfig.keyToken) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     @objc func clearToken() {
         sharedDefaults?.removeObject(forKey: BridgeConfig.keyToken)
         sharedDefaults?.synchronize()
@@ -628,6 +737,19 @@ public func verbatim_ios_sync_state(
         isDark: isDark,
         trailingSpace: trailingSpace
     )
+}
+
+@_cdecl("verbatim_ios_get_token")
+public func verbatim_ios_get_token() -> UnsafeMutablePointer<CChar>? {
+    let tok = VerbatimAudioBridge.shared.savedToken()
+    return strdup(tok)
+}
+
+@_cdecl("verbatim_ios_free_string")
+public func verbatim_ios_free_string(_ ptr: UnsafeMutablePointer<CChar>?) {
+    if let ptr = ptr {
+        free(ptr)
+    }
 }
 
 @_cdecl("verbatim_ios_clear_token")
