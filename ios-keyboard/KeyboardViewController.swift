@@ -35,7 +35,24 @@ private func postDarwin(_ name: CFString) {
     )
 }
 
-// MARK: - Monochrome Verbatim Mark
+// MARK: - Font Helper (Plus Jakarta Sans matching Android)
+
+private func pjsFont(size: CGFloat, weight: String = "Regular") -> UIFont {
+    let postscriptNames: [String: [String]] = [
+        "Regular": ["PlusJakartaSans-Regular", "PlusJakartaSans"],
+        "Medium": ["PlusJakartaSans-Medium", "PlusJakartaSans-Regular"],
+        "SemiBold": ["PlusJakartaSans-SemiBold", "PlusJakartaSans-Medium", "PlusJakartaSans-Regular"],
+    ]
+    for name in (postscriptNames[weight] ?? ["PlusJakartaSans-Regular"]) {
+        if let f = UIFont(name: name, size: size) {
+            return f
+        }
+    }
+    let sysWeight: UIFont.Weight = weight == "SemiBold" ? .semibold : (weight == "Medium" ? .medium : .regular)
+    return .systemFont(ofSize: size, weight: sysWeight)
+}
+
+// MARK: - Monochrome Verbatim Mark (exact Android ic_kb_verbatim_mark.xml geometry)
 
 private final class VerbatimMarkView: UIView {
     var tint: UIColor = .label { didSet { setNeedsDisplay() } }
@@ -43,29 +60,45 @@ private final class VerbatimMarkView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
+        isOpaque = false
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        ctx.setFillColor(tint.cgColor)
         let sx = rect.width / 38.0
         let sy = rect.height / 34.0
-        let font = UIFont.systemFont(ofSize: min(sx, sy) * 34.0, weight: .black)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: tint
-        ]
-        let str = "\u{201C}" as NSString
-        let size = str.size(withAttributes: attrs)
-        str.draw(
-            at: CGPoint(
-                x: (rect.width - size.width) / 2.0,
-                y: (rect.height - size.height) / 2.0 + 3 * sy
-            ),
-            withAttributes: attrs
-        )
+        ctx.saveGState()
+        ctx.scaleBy(x: sx, y: sy)
+        ctx.translateBy(x: -13.0, y: -15.0)
+        ctx.setFillColor(tint.cgColor)
+
+        let left = UIBezierPath()
+        left.move(to: CGPoint(x: 27.5, y: 15.0))
+        left.addCurve(to: CGPoint(x: 13.0, y: 29.2), controlPoint1: CGPoint(x: 18.5, y: 15.0), controlPoint2: CGPoint(x: 13.0, y: 20.5))
+        left.addCurve(to: CGPoint(x: 21.7, y: 38.8), controlPoint1: CGPoint(x: 13.0, y: 35.3), controlPoint2: CGPoint(x: 17.0, y: 38.8))
+        left.addCurve(to: CGPoint(x: 28.8, y: 31.5), controlPoint1: CGPoint(x: 25.9, y: 38.8), controlPoint2: CGPoint(x: 28.8, y: 35.7))
+        left.addCurve(to: CGPoint(x: 22.0, y: 24.5), controlPoint1: CGPoint(x: 28.8, y: 27.3), controlPoint2: CGPoint(x: 25.9, y: 24.5))
+        left.addCurve(to: CGPoint(x: 18.8, y: 25.2), controlPoint1: CGPoint(x: 20.7, y: 24.5), controlPoint2: CGPoint(x: 19.6, y: 24.8))
+        left.addCurve(to: CGPoint(x: 27.5, y: 19.6), controlPoint1: CGPoint(x: 19.6, y: 21.7), controlPoint2: CGPoint(x: 22.3, y: 19.6))
+        left.close()
+        ctx.addPath(left.cgPath)
+        ctx.fillPath()
+
+        let right = UIBezierPath()
+        right.move(to: CGPoint(x: 36.5, y: 49.0))
+        right.addCurve(to: CGPoint(x: 51.0, y: 34.8), controlPoint1: CGPoint(x: 45.5, y: 49.0), controlPoint2: CGPoint(x: 51.0, y: 43.5))
+        right.addCurve(to: CGPoint(x: 42.3, y: 25.2), controlPoint1: CGPoint(x: 51.0, y: 28.7), controlPoint2: CGPoint(x: 47.0, y: 25.2))
+        right.addCurve(to: CGPoint(x: 35.2, y: 32.5), controlPoint1: CGPoint(x: 38.1, y: 25.2), controlPoint2: CGPoint(x: 35.2, y: 28.3))
+        right.addCurve(to: CGPoint(x: 42.0, y: 39.5), controlPoint1: CGPoint(x: 35.2, y: 36.7), controlPoint2: CGPoint(x: 38.1, y: 39.5))
+        right.addCurve(to: CGPoint(x: 45.2, y: 38.8), controlPoint1: CGPoint(x: 43.3, y: 39.5), controlPoint2: CGPoint(x: 44.4, y: 39.2))
+        right.addCurve(to: CGPoint(x: 36.5, y: 44.4), controlPoint1: CGPoint(x: 44.4, y: 42.3), controlPoint2: CGPoint(x: 41.7, y: 44.4))
+        right.close()
+        ctx.addPath(right.cgPath)
+        ctx.fillPath()
+
+        ctx.restoreGState()
     }
 }
 
@@ -254,14 +287,16 @@ final class KeyboardViewController: UIInputViewController {
 
         headerMark.translatesAutoresizingMaskIntoConstraints = false
         headerLabel.text = "Verbatim"
-        headerLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        headerLabel.font = pjsFont(size: 13.5, weight: "SemiBold")
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
 
         cancelPill.setTitle("Cancel", for: .normal)
-        cancelPill.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
+        cancelPill.titleLabel?.font = pjsFont(size: 12, weight: "Medium")
         cancelPill.setTitleColor(.systemRed, for: .normal)
         cancelPill.backgroundColor = UIColor.systemRed.withAlphaComponent(0.14)
-        cancelPill.layer.cornerRadius = 12
+        cancelPill.layer.cornerRadius = 13
+        cancelPill.layer.borderWidth = 0.75
+        cancelPill.layer.borderColor = UIColor.systemRed.withAlphaComponent(0.32).cgColor
         cancelPill.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 12)
         cancelPill.isHidden = true
         cancelPill.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
@@ -269,7 +304,7 @@ final class KeyboardViewController: UIInputViewController {
 
         let brandStack = UIStackView(arrangedSubviews: [headerMark, headerLabel])
         brandStack.axis = .horizontal
-        brandStack.spacing = 5
+        brandStack.spacing = 6
         brandStack.alignment = .center
         brandStack.translatesAutoresizingMaskIntoConstraints = false
 
@@ -305,7 +340,7 @@ final class KeyboardViewController: UIInputViewController {
         micButton.addSubview(waveformView)
 
         // Status label
-        statusLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        statusLabel.font = pjsFont(size: 13, weight: "Medium")
         statusLabel.textAlignment = .center
         statusLabel.text = "Tap to dictate"
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -313,7 +348,7 @@ final class KeyboardViewController: UIInputViewController {
 
         // Sign-in pill (hidden when signed in)
         actionPill.setTitle("Sign in to Verbatim \u{2192}", for: .normal)
-        actionPill.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
+        actionPill.titleLabel?.font = pjsFont(size: 12, weight: "SemiBold")
         actionPill.layer.cornerRadius = 13
         actionPill.contentEdgeInsets = UIEdgeInsets(top: 5, left: 14, bottom: 5, right: 14)
         actionPill.isHidden = true
@@ -344,12 +379,12 @@ final class KeyboardViewController: UIInputViewController {
             header.trailingAnchor.constraint(equalTo: voiceContainer.trailingAnchor, constant: -14),
             header.heightAnchor.constraint(equalToConstant: 28),
 
-            headerMark.widthAnchor.constraint(equalToConstant: 20),
-            headerMark.heightAnchor.constraint(equalToConstant: 18),
+            headerMark.widthAnchor.constraint(equalToConstant: 17),
+            headerMark.heightAnchor.constraint(equalToConstant: 15),
             brandStack.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             brandStack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
-            cancelPill.centerXAnchor.constraint(equalTo: header.centerXAnchor),
+            cancelPill.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             cancelPill.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             micOuter.centerXAnchor.constraint(equalTo: voiceContainer.centerXAnchor),
@@ -393,7 +428,7 @@ final class KeyboardViewController: UIInputViewController {
     private func makeUtilityButton(title: String, width: CGFloat?, action: Selector) -> UIButton {
         let btn = UIButton(type: .system)
         btn.setTitle(title, for: .normal)
-        btn.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+        btn.titleLabel?.font = pjsFont(size: 14, weight: "Medium")
         btn.layer.cornerRadius = 8
         btn.addTarget(self, action: action, for: .touchUpInside)
         btn.translatesAutoresizingMaskIntoConstraints = false
@@ -499,7 +534,7 @@ final class KeyboardViewController: UIInputViewController {
         } else {
             let label = (mode == .letters && (isShifted || isCapsLocked)) ? key.uppercased() : key
             btn.setTitle(label, for: .normal)
-            btn.titleLabel?.font = .systemFont(ofSize: 20, weight: .regular)
+            btn.titleLabel?.font = pjsFont(size: 20, weight: "Regular")
             btn.addTarget(self, action: #selector(charKeyTapped(_:)), for: .touchDown)
         }
         return btn
@@ -508,21 +543,27 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - Theme
 
     private func applyTheme() {
-        let bg = isDark ? UIColor(white: 0.055, alpha: 1) : UIColor(white: 0.94, alpha: 1)
-        let fg = isDark ? UIColor.white : UIColor(white: 0.07, alpha: 1)
-        let muted = isDark ? UIColor(white: 0.65, alpha: 1) : UIColor(white: 0.42, alpha: 1)
-        let utilBg = isDark ? UIColor(white: 0.16, alpha: 1) : UIColor.white
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let fg = dark ? UIColor.white : UIColor(white: 0.08, alpha: 1)
+        let fgInv = dark ? UIColor(white: 0.08, alpha: 1) : UIColor.white
+        let muted = dark ? UIColor(white: 0.68, alpha: 1) : UIColor(white: 0.38, alpha: 1)
+        let utilBg = dark ? UIColor(white: 0.25, alpha: 0.92) : UIColor(white: 1.0, alpha: 0.95)
 
-        view.backgroundColor = bg
+        // Seamless edge-to-edge match with iPhone's native keyboard backdrop
+        view.backgroundColor = .clear
+        inputView?.backgroundColor = .clear
+        voiceContainer.backgroundColor = .clear
+        keysContainer.backgroundColor = .clear
+
         headerMark.tint = fg
         headerLabel.textColor = fg
         micButton.backgroundColor = fg
-        micIconView.tintColor = bg
-        waveformView.barColor = bg
+        micIconView.tintColor = fgInv
+        waveformView.barColor = fgInv
         pulseRing.layer.borderColor = fg.withAlphaComponent(0.45).cgColor
         statusLabel.textColor = muted
         actionPill.backgroundColor = fg
-        actionPill.setTitleColor(bg, for: .normal)
+        actionPill.setTitleColor(fgInv, for: .normal)
 
         for case let btn as UIButton in bottomBar.arrangedSubviews {
             btn.backgroundColor = utilBg
@@ -533,9 +574,10 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func applyKeyColors() {
-        let fg = isDark ? UIColor.white : UIColor(white: 0.07, alpha: 1)
-        let keyBg = isDark ? UIColor(white: 0.21, alpha: 1) : UIColor.white
-        let specBg = isDark ? UIColor(white: 0.14, alpha: 1) : UIColor(white: 0.84, alpha: 1)
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let fg = dark ? UIColor.white : UIColor(white: 0.08, alpha: 1)
+        let keyBg = dark ? UIColor(white: 0.34, alpha: 0.92) : UIColor(white: 1.0, alpha: 0.98)
+        let specBg = dark ? UIColor(white: 0.22, alpha: 0.90) : UIColor(white: 0.72, alpha: 0.78)
         for case let row as UIStackView in keysContainer.arrangedSubviews {
             for case let btn as UIButton in row.arrangedSubviews {
                 btn.backgroundColor = btn.tag == 1 ? specBg : keyBg
@@ -559,7 +601,7 @@ final class KeyboardViewController: UIInputViewController {
         guard let shared = shared else { return false }
         let warm = shared.bool(forKey: SharedConfig.keyMicWarm)
         let hb = shared.double(forKey: SharedConfig.keyHeartbeat)
-        return warm && (Date().timeIntervalSince1970 - hb) < 12.0
+        return warm && (Date().timeIntervalSince1970 - hb) < 3.5
     }
 
     private func refreshVoiceState() {
@@ -577,7 +619,13 @@ final class KeyboardViewController: UIInputViewController {
 
         let token = (shared.string(forKey: SharedConfig.keyToken) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let signedIn = !token.isEmpty
-        let state = shared.string(forKey: SharedConfig.keyState) ?? "idle"
+        var state = shared.string(forKey: SharedConfig.keyState) ?? "idle"
+        if (state == "listening" || state == "transcribing") && !isMicWarm() {
+            state = "idle"
+            shared.set("idle", forKey: SharedConfig.keyState)
+            shared.set(false, forKey: SharedConfig.keyMicWarm)
+            shared.synchronize()
+        }
 
         actionPill.isHidden = signedIn
         cancelPill.isHidden = state != "listening"

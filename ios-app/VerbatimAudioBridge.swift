@@ -41,6 +41,7 @@ private enum BridgeConfig {
     private var recordingFileURL: URL?
     private var sessionActive = false
     private var isRecording = false
+    private var wakeBanner: UIView?
 
     private override init() {
         super.init()
@@ -48,7 +49,6 @@ private enum BridgeConfig {
     }
 
     @objc func bootstrap() {
-        // Triggered on app launch / become active
         if sharedDefaults?.bool(forKey: BridgeConfig.keyWakeRequested) == true {
             sharedDefaults?.set(false, forKey: BridgeConfig.keyWakeRequested)
             sharedDefaults?.synchronize()
@@ -61,6 +61,12 @@ private enum BridgeConfig {
             self,
             selector: #selector(handleDidBecomeActive),
             name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWillTerminate),
+            name: UIApplication.willTerminateNotification,
             object: nil
         )
 
@@ -90,6 +96,16 @@ private enum BridgeConfig {
         bootstrap()
     }
 
+    @objc private func handleWillTerminate() {
+        heartbeatTimer?.invalidate()
+        heartbeatTimer = nil
+        sharedDefaults?.set(false, forKey: BridgeConfig.keyMicWarm)
+        sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
+        sharedDefaults?.set(0, forKey: BridgeConfig.keyHeartbeat)
+        sharedDefaults?.synchronize()
+        notifyKeyboard()
+    }
+
     private func notifyKeyboard() {
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),
@@ -103,12 +119,13 @@ private enum BridgeConfig {
     private func activateAudioSession() -> Bool {
         let session = AVAudioSession.sharedInstance()
         do {
+            // Use .default mode without .mixWithOthers so iOS routes real mic input reliably
             try session.setCategory(
                 .playAndRecord,
-                mode: .measurement,
-                options: [.allowBluetooth, .defaultToSpeaker, .mixWithOthers]
+                mode: .default,
+                options: [.defaultToSpeaker, .allowBluetooth]
             )
-            try session.setActive(true)
+            try session.setActive(true, options: [])
             sessionActive = true
             startHeartbeat()
             resetIdleTimer()
@@ -124,14 +141,15 @@ private enum BridgeConfig {
 
     private func startHeartbeat() {
         heartbeatTimer?.invalidate()
-        sharedDefaults?.set(true, forKey: BridgeConfig.keyMicWarm)
-        sharedDefaults?.set(Date().timeIntervalSince1970, forKey: BridgeConfig.keyHeartbeat)
-        sharedDefaults?.synchronize()
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        let writeBeat = { [weak self] in
             guard let self = self, self.sessionActive else { return }
             self.sharedDefaults?.set(true, forKey: BridgeConfig.keyMicWarm)
             self.sharedDefaults?.set(Date().timeIntervalSince1970, forKey: BridgeConfig.keyHeartbeat)
             self.sharedDefaults?.synchronize()
+        }
+        writeBeat()
+        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
+            writeBeat()
         }
     }
 
@@ -150,8 +168,98 @@ private enum BridgeConfig {
         idleTimer?.invalidate()
         idleTimer = nil
         sharedDefaults?.set(false, forKey: BridgeConfig.keyMicWarm)
+        sharedDefaults?.set(0, forKey: BridgeConfig.keyHeartbeat)
         sharedDefaults?.synchronize()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        notifyKeyboard()
+    }
+
+    private func showWakeBanner() {
+        DispatchQueue.main.async {
+            self.wakeBanner?.removeFromSuperview()
+            guard let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+                  let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first else {
+                return
+            }
+
+            let card = UIView()
+            card.backgroundColor = UIColor(white: 0.09, alpha: 0.96)
+            card.layer.cornerRadius = 16
+            card.layer.borderWidth = 1
+            card.layer.borderColor = UIColor(white: 1.0, alpha: 0.14).cgColor
+            card.translatesAutoresizingMaskIntoConstraints = false
+
+            let dot = UIView()
+            dot.backgroundColor = .systemGreen
+            dot.layer.cornerRadius = 4.5
+            dot.translatesAutoresizingMaskIntoConstraints = false
+
+            let title = UILabel()
+            title.text = "Mic session active"
+            title.textColor = .white
+            title.font = .systemFont(ofSize: 15, weight: .semibold)
+            title.translatesAutoresizingMaskIntoConstraints = false
+
+            let subtitle = UILabel()
+            subtitle.text = "Tap \u{2039} at the top-left to go back to your app and dictate right from the keyboard."
+            subtitle.textColor = UIColor(white: 0.78, alpha: 1)
+            subtitle.font = .systemFont(ofSize: 13, weight: .regular)
+            subtitle.numberOfLines = 0
+            subtitle.translatesAutoresizingMaskIntoConstraints = false
+
+            let dismiss = UIButton(type: .system)
+            dismiss.setTitle("Hide", for: .normal)
+            dismiss.setTitleColor(.white, for: .normal)
+            dismiss.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
+            dismiss.backgroundColor = UIColor(white: 1.0, alpha: 0.14)
+            dismiss.layer.cornerRadius = 10
+            dismiss.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+            dismiss.addTarget(self, action: #selector(self.hideWakeBanner), for: .touchUpInside)
+            dismiss.translatesAutoresizingMaskIntoConstraints = false
+
+            card.addSubview(dot)
+            card.addSubview(title)
+            card.addSubview(subtitle)
+            card.addSubview(dismiss)
+            window.addSubview(card)
+
+            NSLayoutConstraint.activate([
+                card.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor, constant: 12),
+                card.leadingAnchor.constraint(equalTo: window.leadingAnchor, constant: 16),
+                card.trailingAnchor.constraint(equalTo: window.trailingAnchor, constant: -16),
+
+                dot.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+                dot.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+                dot.widthAnchor.constraint(equalToConstant: 9),
+                dot.heightAnchor.constraint(equalToConstant: 9),
+
+                title.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+                title.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
+
+                dismiss.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+                dismiss.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+
+                subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
+                subtitle.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+                subtitle.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+                subtitle.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+            ])
+
+            self.wakeBanner = card
+            DispatchQueue.main.asyncAfter(deadline: .now() + 9.0) { [weak self, weak card] in
+                guard let card = card, self?.wakeBanner === card else { return }
+                self?.hideWakeBanner()
+            }
+        }
+    }
+
+    @objc private func hideWakeBanner() {
+        UIView.animate(withDuration: 0.2, animations: {
+            self.wakeBanner?.alpha = 0
+        }) { _ in
+            self.wakeBanner?.removeFromSuperview()
+            self.wakeBanner = nil
+        }
     }
 
     func startWarmSessionAndRecord() {
@@ -166,6 +274,7 @@ private enum BridgeConfig {
                     return
                 }
                 if self.activateAudioSession() {
+                    self.showWakeBanner()
                     self.startRecording()
                 }
             }
@@ -182,14 +291,23 @@ private enum BridgeConfig {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("verbatim-ios-\(Int(Date().timeIntervalSince1970)).m4a")
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 16000,
+            AVSampleRateKey: 16000.0,
             AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 32000,
             AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
         ]
         do {
             let rec = try AVAudioRecorder(url: url, settings: settings)
             rec.isMeteringEnabled = true
-            rec.record()
+            rec.prepareToRecord()
+            let startedOk = rec.record()
+            guard startedOk else {
+                sharedDefaults?.set("Could not start mic", forKey: BridgeConfig.keyError)
+                sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
+                sharedDefaults?.synchronize()
+                notifyKeyboard()
+                return
+            }
             recorder = rec
             recordingFileURL = url
             isRecording = true
@@ -252,7 +370,8 @@ private enum BridgeConfig {
         notifyKeyboard()
 
         guard let fileURL = recordingFileURL,
-              let audioData = try? Data(contentsOf: fileURL) else {
+              let audioData = try? Data(contentsOf: fileURL),
+              audioData.count > 1000 else {
             sharedDefaults?.set("No audio captured", forKey: BridgeConfig.keyError)
             sharedDefaults?.set("idle", forKey: BridgeConfig.keyState)
             sharedDefaults?.synchronize()
