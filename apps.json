@@ -1,4 +1,4 @@
-﻿{
+{
     "name":  "Verbatim iOS",
     "identifier":  "app.tryverbatim.source",
     "subtitle":  "Voice dictation with web-verified spellings.",
@@ -14,13 +14,20 @@
                      "localizedDescription":  "Verbatim iOS test build (unsigned IPA) built automatically via GitHub Actions.",
                      "iconURL":  "https://raw.githubusercontent.com/lng810/verbatim-ios/main/src-tauri/icons/128x128@2x.png",
                      "tintColor":  "18181B",
-                     "version":  "0.1.15-build.16",
+                     "version":  "0.1.15-build.17",
                      "versionDate":  "2026-12-31",
-                     "versionDescription":  "Verbatim iOS build 0.1.15-build.16 (zero app-switching keyboard, Windows parity, cross-device History badges, on-keyboard Translate pill).",
-                     "downloadURL":  "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.16/Verbatim.ipa",
-                     "size":  2159126,
+                     "versionDescription":  "Verbatim iOS build 0.1.15-build.17 (Translate \u0026 Rewrite pills with 0.85s settle, outline mic, bouncing dots + green tick, Testing model selectors, app animations, hide iOS Updates card).",
+                     "downloadURL":  "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.17/Verbatim.ipa",
+                     "size":  2170257,
                      "minOSVersion":  "15.0",
                      "versions":  [
+                                      {
+                                          "version":  "0.1.15-build.17",
+                                          "date":  "2026-12-31",
+                                          "localizedDescription":  "Verbatim iOS build 0.1.15-build.17 (Translate \u0026 Rewrite pills with 0.85s settle, outline mic, bouncing dots + green tick, Testing model selectors, app animations, hide iOS Updates card).",
+                                          "downloadURL":  "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.17/Verbatim.ipa",
+                                          "size":  2170257
+                                      },
                                       {
                                           "version":  "0.1.15-build.16",
                                           "date":  "2026-12-31",
@@ -48,13 +55,6 @@
                                           "localizedDescription":  "From lng810/verbatim-ios release v0.1.15-build.13.",
                                           "downloadURL":  "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.13/Verbatim.ipa",
                                           "size":  2149531
-                                      },
-                                      {
-                                          "version":  "0.1.15-build.12",
-                                          "date":  "2026-12-29",
-                                          "localizedDescription":  "From lng810/verbatim-ios release v0.1.15-build.12.",
-                                          "downloadURL":  "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.12/Verbatim.ipa",
-                                          "size":  2122904
                                       }
                                   ]
                  }
