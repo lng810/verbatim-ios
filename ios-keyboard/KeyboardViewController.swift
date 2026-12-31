@@ -951,6 +951,7 @@ final class KeyboardViewController: UIInputViewController {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue(deviceId, forHTTPHeaderField: "X-Verbatim-Device-Id")
             let payload: [String: Any] = [
+                "mode": "increment",
                 "day": day,
                 "words": words,
                 "runs": 1,
