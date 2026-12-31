@@ -172,8 +172,12 @@ final class WebAudioCapture: NSObject {
           if (performance.now() - lastHeartbeat > 3000) interrupted('native-heartbeat-expired');
         }, 500);
         const step = context.sampleRate / targetRate;
-        let position = 0, sum = 0, count = 0;
+        let position = 0, sum = 0, count = 0, sentStarted = false;
         processor.onaudioprocess = event => {
+          if (!sentStarted) {
+            sentStarted = true;
+            post({ type: 'started', sampleRate: context.sampleRate });
+          }
           const input = event.inputBuffer.getChannelData(0);
           const output = new Int16Array(Math.ceil(input.length / step) + 1);
           let written = 0, energy = 0;
@@ -197,7 +201,6 @@ final class WebAudioCapture: NSObject {
             });
           }
         };
-        post({ type: 'started', sampleRate: context.sampleRate });
       } catch (error) {
         if (stopping) return;
         cleanup();

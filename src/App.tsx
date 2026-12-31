@@ -26,6 +26,7 @@ import {
   openKeyboardSettings,
   pullCloudSync,
   pushCloudStatsIncrement,
+  renameCloudDevice,
   setOnboardingDone,
   showKeyboardPicker,
   SyncDailyStat,
@@ -420,6 +421,13 @@ export default function App() {
       return localStorage.getItem(REWRITE_ENABLED_KEY) === "1";
     } catch {
       return false;
+    }
+  });
+  const [kbHapticsEnabled, setKbHapticsEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("verbatim-mobile-kb-haptics") !== "false";
+    } catch {
+      return true;
     }
   });
   const [testCloudProvider, setTestCloudProvider] = useState<"deepgram" | "whisper">(() => {
@@ -2965,6 +2973,12 @@ export default function App() {
                 style={{ height: 42, fontSize: 13.5 }}
                 value={deviceLabel}
                 onChange={(e) => setDeviceLabel(e.target.value)}
+                onBlur={() => {
+                  const trimmed = deviceLabel.trim();
+                  if (trimmed && session?.user) {
+                    renameCloudDevice(trimmed).catch(() => {});
+                  }
+                }}
                 placeholder={isIOSDevice ? "e.g. iPhone 15 Pro" : "e.g. Redmi Note 12 Pro 5G"}
               />
               <div className="card-sub" style={{ marginTop: 8 }}>Language &amp; spelling</div>
@@ -3284,6 +3298,23 @@ export default function App() {
                 {isIOSDevice
                   ? "Dictate directly inside Messages, Notes, Safari or any app with zero app switching and built-in ABC keys."
                   : "Dictate into WhatsApp, Gmail, or any app\u2014with a built-in ABC keyboard so you never have to switch back to Gboard."}
+              </div>
+              <div className="card-sub" style={{ marginTop: 6 }}>Keyboard haptics</div>
+              <div className="segmented">
+                {([true, false] as const).map((opt) => (
+                  <button
+                    key={String(opt)}
+                    type="button"
+                    className={`seg-btn ${kbHapticsEnabled === opt ? "active" : ""}`}
+                    onClick={() => {
+                      setKbHapticsEnabled(opt);
+                      try { localStorage.setItem("verbatim-mobile-kb-haptics", String(opt)); } catch {}
+                      syncKeyboardPrefs(manualTerms, document.documentElement.getAttribute("data-theme") === "dark", deviceLabel);
+                    }}
+                  >
+                    {opt ? "On" : "Off"}
+                  </button>
+                ))}
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 <button

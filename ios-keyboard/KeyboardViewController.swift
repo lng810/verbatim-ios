@@ -11,6 +11,7 @@ private enum SharedConfig {
     static let keyToken = "session_token"
     static let keyDeviceId = "device_id"
     static let keyManualTerms = "manual_terms_json"
+    static let keyAutoTerms = "auto_terms_json"
     static let keyIsDark = "is_dark"
     static let keyTrailingSpace = "trailing_space_enabled"
     static let keyMicWarm = "mic_session_warm"
@@ -25,6 +26,7 @@ private enum SharedConfig {
     static let keyReturnAppURL = "return_app_url"
     static let keyTranslateActive = "kb_translate_active"
     static let keyTranslateLanguage = "kb_translate_language"
+    static let keyHapticsEnabled = "kb_haptics_enabled"
 
     static let notifyStart = "app.tryverbatim.mobile.dictate.start" as CFString
     static let notifyStop = "app.tryverbatim.mobile.dictate.stop" as CFString
@@ -282,6 +284,10 @@ final class KeyboardViewController: UIInputViewController {
     private let rootStack = UIStackView()
     private let voiceContainer = UIView()
     private let keysContainer = UIStackView()
+    private let suggestionBar = UIStackView()
+    private let suggestionButtons: [UIButton] = (0..<3).map { _ in UIButton(type: .system) }
+    private let suggestionDividers: [UIView] = (0..<2).map { _ in UIView() }
+    private let textChecker = UITextChecker()
 
     // Voice UI
     private let headerMark = VerbatimMarkView()
@@ -339,6 +345,7 @@ final class KeyboardViewController: UIInputViewController {
         webCapture.attach(to: view)
         applyTheme()
         refreshVoiceState()
+        refreshCloudDictionaryCache()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             self?.refreshVoiceState()
         }
@@ -389,6 +396,9 @@ final class KeyboardViewController: UIInputViewController {
         webCapture.onStarted = { [weak self] in
             guard let self = self else { return }
             guard self.captureState == .starting || self.captureState == .listening else { return }
+            if self.captureState != .listening {
+                self.keyHaptic.impactOccurred()
+            }
             self.captureState = .listening
             self.captureStartedAt = Date().timeIntervalSince1970
             self.captureError = nil
@@ -396,7 +406,13 @@ final class KeyboardViewController: UIInputViewController {
         }
         webCapture.onAudio = { [weak self] chunk, rms in
             guard let self = self else { return }
-            guard self.captureState == .listening else { return }
+            guard self.captureState == .listening || self.captureState == .starting else { return }
+            if self.captureState == .starting {
+                self.captureState = .listening
+                self.captureStartedAt = Date().timeIntervalSince1970
+                self.captureError = nil
+                self.keyHaptic.impactOccurred()
+            }
             self.pcmBuffer.append(chunk)
             // Scale RMS gently so normal speech drives the 5-bar waveform cleanly.
             let boosted = min(1.0, max(0.0, CGFloat(rms) * 6.5))
@@ -657,11 +673,62 @@ final class KeyboardViewController: UIInputViewController {
         ])
     }
 
+    private var keyPopupView: UIView?
+    private let keyPopupLabel = UILabel()
+
+    private func showKeyPopup(for button: UIButton, text: String) {
+        keyPopupView?.removeFromSuperview()
+        guard let host = view else { return }
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let rect = button.convert(button.bounds, to: host)
+        let popupW = max(42, rect.width + 12)
+        let popupH: CGFloat = 52
+        let popup = UIView(frame: CGRect(
+            x: rect.midX - popupW / 2,
+            y: max(2, rect.minY - popupH - 4),
+            width: popupW,
+            height: popupH
+        ))
+        popup.backgroundColor = dark ? UIColor(white: 0.44, alpha: 1.0) : UIColor.white
+        popup.layer.cornerRadius = 8
+        popup.layer.shadowColor = UIColor.black.cgColor
+        popup.layer.shadowOffset = CGSize(width: 0, height: 2)
+        popup.layer.shadowRadius = 4
+        popup.layer.shadowOpacity = dark ? 0.45 : 0.22
+        popup.isUserInteractionEnabled = false
+
+        keyPopupLabel.text = text
+        keyPopupLabel.font = UIFont.systemFont(ofSize: 28, weight: .regular)
+        keyPopupLabel.textColor = dark ? .white : .black
+        keyPopupLabel.textAlignment = .center
+        keyPopupLabel.frame = popup.bounds
+        popup.addSubview(keyPopupLabel)
+
+        host.addSubview(popup)
+        keyPopupView = popup
+        popup.transform = CGAffineTransform(scaleX: 0.92, y: 0.92).translatedBy(x: 0, y: 4)
+        UIView.animate(withDuration: 0.1, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            popup.transform = .identity
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self, weak popup] in
+            guard let popup = popup else { return }
+            UIView.animate(withDuration: 0.08, animations: { popup.alpha = 0 }) { _ in
+                popup.removeFromSuperview()
+                if self?.keyPopupView === popup { self?.keyPopupView = nil }
+            }
+        }
+    }
+
     private func makeUtilityButton(title: String, width: CGFloat?, action: Selector) -> UIButton {
         let btn = UIButton(type: .system)
         btn.setTitle(title, for: .normal)
-        btn.titleLabel?.font = pjsFont(size: 14, weight: "Medium")
-        btn.layer.cornerRadius = 8
+        btn.titleLabel?.font = UIFont.systemFont(ofSize: 15.5, weight: .regular)
+        btn.layer.cornerRadius = 5.5
+        btn.layer.shadowColor = UIColor.black.cgColor
+        btn.layer.shadowOffset = CGSize(width: 0, height: 1)
+        btn.layer.shadowRadius = 0
+        btn.layer.shadowOpacity = 0.32
+        btn.tag = (title == "123" || title == "ABC") ? 1 : 0
         btn.addTarget(self, action: action, for: .touchUpInside)
         btn.translatesAutoresizingMaskIntoConstraints = false
         if let width = width {
@@ -672,9 +739,14 @@ final class KeyboardViewController: UIInputViewController {
 
     private func makeUtilityIconButton(systemName: String, width: CGFloat, action: Selector, upAction: Selector?) -> UIButton {
         let btn = UIButton(type: .system)
-        let cfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+        let cfg = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
         btn.setImage(UIImage(systemName: systemName, withConfiguration: cfg), for: .normal)
-        btn.layer.cornerRadius = 8
+        btn.layer.cornerRadius = 5.5
+        btn.layer.shadowColor = UIColor.black.cgColor
+        btn.layer.shadowOffset = CGSize(width: 0, height: 1)
+        btn.layer.shadowRadius = 0
+        btn.layer.shadowOpacity = 0.32
+        btn.tag = 1
         btn.addTarget(self, action: action, for: upAction == nil ? .touchUpInside : .touchDown)
         if let upAction = upAction {
             btn.addTarget(self, action: upAction, for: [.touchUpInside, .touchUpOutside, .touchCancel])
@@ -686,11 +758,153 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - ABC & Symbols Rows
 
+    private func setupSuggestionBar() {
+        guard suggestionBar.arrangedSubviews.isEmpty else { return }
+        suggestionBar.axis = .horizontal
+        suggestionBar.alignment = .center
+        suggestionBar.distribution = .fill
+        suggestionBar.translatesAutoresizingMaskIntoConstraints = false
+        suggestionBar.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        for i in 0..<3 {
+            let btn = suggestionButtons[i]
+            btn.tag = i
+            btn.setTitle("", for: .normal)
+            btn.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .regular)
+            btn.titleLabel?.lineBreakMode = .byTruncatingTail
+            btn.addTarget(self, action: #selector(suggestionTapped(_:)), for: .touchUpInside)
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            suggestionBar.addArrangedSubview(btn)
+            if i < 2 {
+                let div = suggestionDividers[i]
+                div.translatesAutoresizingMaskIntoConstraints = false
+                NSLayoutConstraint.activate([
+                    div.widthAnchor.constraint(equalToConstant: 0.75),
+                    div.heightAnchor.constraint(equalToConstant: 18),
+                ])
+                suggestionBar.addArrangedSubview(div)
+            }
+        }
+        NSLayoutConstraint.activate([
+            suggestionButtons[1].widthAnchor.constraint(equalTo: suggestionButtons[0].widthAnchor),
+            suggestionButtons[2].widthAnchor.constraint(equalTo: suggestionButtons[0].widthAnchor),
+        ])
+    }
+
+    private func currentWordPrefix() -> String {
+        guard let before = textDocumentProxy.documentContextBeforeInput, !before.isEmpty else { return "" }
+        let scalars = before.unicodeScalars.reversed()
+        var word = ""
+        for s in scalars {
+            if CharacterSet.letters.contains(s) || s == "'" || s == "-" {
+                word.insert(Character(s), at: word.startIndex)
+            } else {
+                break
+            }
+        }
+        return word
+    }
+
+    private func dictionaryTerms(forKey key: String) -> [String] {
+        guard let raw = shared?.string(forKey: key),
+              let data = raw.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return arr.compactMap { ($0["term"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    private func refreshCloudDictionaryCache() {
+        guard let shared = shared,
+              let token = shared.string(forKey: SharedConfig.keyToken)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty,
+              let url = URL(string: "https://spokenly-gemini-search.nglucas810.workers.dev/v1/sync") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 10
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let deviceId = shared.string(forKey: SharedConfig.keyDeviceId), !deviceId.isEmpty {
+            req.setValue(deviceId, forHTTPHeaderField: "X-Verbatim-Device-Id")
+        }
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let data = data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let dict = json["dictionary"] as? [String: Any] else { return }
+            if let manual = dict["manual"] as? [[String: Any]],
+               let mData = try? JSONSerialization.data(withJSONObject: manual),
+               let mStr = String(data: mData, encoding: .utf8) {
+                self?.shared?.set(mStr, forKey: SharedConfig.keyManualTerms)
+            }
+            if let auto = dict["auto"] as? [[String: Any]],
+               let aData = try? JSONSerialization.data(withJSONObject: auto),
+               let aStr = String(data: aData, encoding: .utf8) {
+                self?.shared?.set(aStr, forKey: SharedConfig.keyAutoTerms)
+            }
+            self?.shared?.synchronize()
+        }.resume()
+    }
+
+    private func updateSuggestions() {
+        let word = currentWordPrefix()
+        var results: [String] = []
+        if !word.isEmpty {
+            let lower = word.lowercased()
+            // 1. Boost Verbatim Manual Dictionary terms first, then Automatically Added terms
+            for term in dictionaryTerms(forKey: SharedConfig.keyManualTerms) {
+                if term.lowercased().hasPrefix(lower) && !results.contains(term) {
+                    results.append(term)
+                    if results.count >= 3 { break }
+                }
+            }
+            if results.count < 3 {
+                for term in dictionaryTerms(forKey: SharedConfig.keyAutoTerms) {
+                    if term.lowercased().hasPrefix(lower) && !results.contains(term) {
+                        results.append(term)
+                        if results.count >= 3 { break }
+                    }
+                }
+            }
+            // 2. Keep typed word as an option if not misspelled or as middle/fallback
+            let range = NSRange(location: 0, length: word.utf16.count)
+            let lang = "en_US"
+            if results.count < 3, let guesses = textChecker.guesses(forWordRange: range, in: word, language: lang) {
+                for g in guesses where !results.contains(g) {
+                    results.append(g)
+                    if results.count >= 3 { break }
+                }
+            }
+            if results.count < 3, let comps = textChecker.completions(forPartialWordRange: range, in: word, language: lang) {
+                for c in comps where !results.contains(c) {
+                    results.append(c)
+                    if results.count >= 3 { break }
+                }
+            }
+        }
+        for i in 0..<3 {
+            let title = i < results.count ? results[i] : ""
+            suggestionButtons[i].setTitle(title, for: .normal)
+            suggestionButtons[i].isEnabled = !title.isEmpty
+        }
+    }
+
+    @objc private func suggestionTapped(_ sender: UIButton) {
+        guard let replacement = sender.title(for: .normal), !replacement.isEmpty else { return }
+        triggerKeyHaptic(intensity: 0.85)
+        let prefix = currentWordPrefix()
+        for _ in 0..<prefix.count {
+            textDocumentProxy.deleteBackward()
+        }
+        textDocumentProxy.insertText(replacement + " ")
+        updateSuggestions()
+    }
+
     private func rebuildKeyRows() {
+        setupSuggestionBar()
         keysContainer.arrangedSubviews.forEach {
             keysContainer.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
+        keysContainer.addArrangedSubview(suggestionBar)
 
         let rows: [[String]] = mode == .letters
             ? [
@@ -735,7 +949,7 @@ final class KeyboardViewController: UIInputViewController {
         bottom.heightAnchor.constraint(equalToConstant: 44).isActive = true
 
         let toggle = makeUtilityButton(title: mode == .letters ? "123" : "ABC", width: 52, action: #selector(toggleSymbols))
-        let mic = makeUtilityIconButton(systemName: "mic.fill", width: 44, action: #selector(switchToVoice), upAction: nil)
+        let mic = makeUtilityIconButton(systemName: "mic", width: 44, action: #selector(switchToVoice), upAction: nil)
         let space = makeUtilityButton(title: "space", width: nil, action: #selector(spaceTapped))
         let dot = makeUtilityButton(title: ".", width: 38, action: #selector(dotTapped))
         let enter = makeUtilityIconButton(systemName: "return", width: 54, action: #selector(enterTapped), upAction: nil)
@@ -747,26 +961,31 @@ final class KeyboardViewController: UIInputViewController {
         bottom.addArrangedSubview(enter)
         keysContainer.addArrangedSubview(bottom)
         applyKeyColors()
+        updateSuggestions()
     }
 
     private func makeCharKey(_ key: String) -> UIButton {
         let btn = UIButton(type: .system)
-        btn.layer.cornerRadius = 6
+        btn.layer.cornerRadius = 5.5
+        btn.layer.shadowColor = UIColor.black.cgColor
+        btn.layer.shadowOffset = CGSize(width: 0, height: 1)
+        btn.layer.shadowRadius = 0
+        btn.layer.shadowOpacity = 0.32
         btn.translatesAutoresizingMaskIntoConstraints = false
         if key == "SHIFT" {
             btn.tag = 1
             let name = isCapsLocked ? "capslock.fill" : (isShifted ? "shift.fill" : "shift")
-            btn.setImage(UIImage(systemName: name), for: .normal)
+            btn.setImage(UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)), for: .normal)
             btn.addTarget(self, action: #selector(shiftTapped), for: .touchUpInside)
         } else if key == "BACK" {
             btn.tag = 1
-            btn.setImage(UIImage(systemName: "delete.left"), for: .normal)
+            btn.setImage(UIImage(systemName: "delete.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)), for: .normal)
             btn.addTarget(self, action: #selector(backspaceDown), for: .touchDown)
             btn.addTarget(self, action: #selector(backspaceUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
         } else {
             let label = (mode == .letters && (isShifted || isCapsLocked)) ? key.uppercased() : key
             btn.setTitle(label, for: .normal)
-            btn.titleLabel?.font = pjsFont(size: 20, weight: "Regular")
+            btn.titleLabel?.font = UIFont.systemFont(ofSize: 22.5, weight: .regular)
             btn.addTarget(self, action: #selector(charKeyTapped(_:)), for: .touchDown)
         }
         return btn
@@ -808,19 +1027,35 @@ final class KeyboardViewController: UIInputViewController {
 
     private func applyKeyColors() {
         let dark = traitCollection.userInterfaceStyle == .dark
-        let fg = dark ? UIColor.white : UIColor(white: 0.08, alpha: 1)
-        let keyBg = dark ? UIColor(white: 0.34, alpha: 0.92) : UIColor(white: 1.0, alpha: 0.98)
-        let specBg = dark ? UIColor(white: 0.22, alpha: 0.90) : UIColor(white: 0.72, alpha: 0.78)
+        let fg = dark ? UIColor.white : UIColor.black
+        let keyBg = dark ? UIColor(red: 0.42, green: 0.42, blue: 0.44, alpha: 1.0) : UIColor.white
+        let specBg = dark ? UIColor(red: 0.26, green: 0.26, blue: 0.28, alpha: 1.0) : UIColor(red: 0.675, green: 0.702, blue: 0.749, alpha: 1.0)
+        let shadowAlpha: Float = dark ? 0.55 : 0.34
         for case let row as UIStackView in keysContainer.arrangedSubviews {
             for case let btn as UIButton in row.arrangedSubviews {
                 btn.backgroundColor = btn.tag == 1 ? specBg : keyBg
                 btn.setTitleColor(fg, for: .normal)
                 btn.tintColor = fg
+                btn.layer.shadowOpacity = shadowAlpha
             }
+        }
+        for case let btn as UIButton in bottomBar.arrangedSubviews {
+            btn.backgroundColor = btn.tag == 1 ? specBg : keyBg
+            btn.setTitleColor(fg, for: .normal)
+            btn.tintColor = fg
+            btn.layer.shadowOpacity = shadowAlpha
+        }
+        let divColor = dark ? UIColor(white: 1.0, alpha: 0.16) : UIColor(white: 0.0, alpha: 0.14)
+        for btn in suggestionButtons {
+            btn.setTitleColor(fg, for: .normal)
+        }
+        for div in suggestionDividers {
+            div.backgroundColor = divColor
         }
     }
 
     private func updateModeUI() {
+        heightConstraint?.constant = mode == .voice ? 274 : 312
         let target = mode == .voice ? voiceContainer : keysContainer
         let other = mode == .voice ? keysContainer : voiceContainer
         if mode != .voice {
@@ -1016,7 +1251,7 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - Actions
 
     @objc private func micTapped() {
-        micHaptic.impactOccurred()
+        if isHapticsEnabled { micHaptic.impactOccurred() }
         animateTap(micButton, scale: 0.88)
         guard let shared = shared else {
             captureError = "Enable Full Access in Settings"
@@ -1243,6 +1478,7 @@ final class KeyboardViewController: UIInputViewController {
                         translatedTo: activeTranslateLang,
                         verifiedTerms: verifiedTerms,
                         durationSec: durationSec,
+                        wavData: data,
                         token: token,
                         deviceId: deviceId
                     )
@@ -1369,15 +1605,16 @@ final class KeyboardViewController: UIInputViewController {
         refreshVoiceState()
     }
 
-    private func syncKeyboardDictationToCloud(text: String, rawText: String?, translatedTo: String?, verifiedTerms: [String], durationSec: Double, token: String, deviceId: String) {
+    private func syncKeyboardDictationToCloud(text: String, rawText: String?, translatedTo: String?, verifiedTerms: [String], durationSec: Double, wavData: Data, token: String, deviceId: String) {
         let words = text.split { $0.isWhitespace || $0.isNewline }.count
         guard words > 0 else { return }
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
         df.timeZone = TimeZone(secondsFromGMT: 0)
         let day = df.string(from: Date())
-        let displayName = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let safeName = displayName.isEmpty ? "iPhone" : displayName
+        let rawDeviceName = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Leave display_name empty when iOS only returns generic "iPhone" so Worker preserves custom labels set in Settings.
+        let safeName = (rawDeviceName.isEmpty || rawDeviceName == "iPhone") ? "" : rawDeviceName
         let createdAt = ISO8601DateFormatter().string(from: Date())
 
         if let statsURL = URL(string: SharedConfig.statsURL) {
@@ -1406,8 +1643,9 @@ final class KeyboardViewController: UIInputViewController {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue(deviceId, forHTTPHeaderField: "X-Verbatim-Device-Id")
+            let entryId = "ios-\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6))"
             var entry: [String: Any] = [
-                "id": "ios-\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6))",
+                "id": entryId,
                 "text": text,
                 "verified_terms": verifiedTerms,
                 "duration_sec": durationSec,
@@ -1428,7 +1666,20 @@ final class KeyboardViewController: UIInputViewController {
                 "entries": [entry],
             ]
             req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-            URLSession.shared.dataTask(with: req).resume()
+            URLSession.shared.dataTask(with: req) { _, resp, _ in
+                guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+                // Upload recorded WAV clip for Cloud Audio Replay (Worker enforces Pro + retention window).
+                let encodedId = entryId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entryId
+                guard let audioURL = URL(string: "https://spokenly-gemini-search.nglucas810.workers.dev/v1/sync/audio/\(encodedId)") else { return }
+                var audioReq = URLRequest(url: audioURL)
+                audioReq.httpMethod = "PUT"
+                audioReq.timeoutInterval = 30
+                audioReq.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+                audioReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                audioReq.setValue(deviceId, forHTTPHeaderField: "X-Verbatim-Device-Id")
+                audioReq.httpBody = wavData
+                URLSession.shared.dataTask(with: audioReq).resume()
+            }.resume()
         }
     }
 
@@ -1451,8 +1702,16 @@ final class KeyboardViewController: UIInputViewController {
         openHostApp("verbatim://signin")
     }
 
-    private func triggerKeyHaptic() {
-        keyHaptic.impactOccurred()
+    private var isHapticsEnabled: Bool {
+        if let val = shared?.object(forKey: SharedConfig.keyHapticsEnabled) as? Bool {
+            return val
+        }
+        return true
+    }
+
+    private func triggerKeyHaptic(intensity: CGFloat = 0.72) {
+        guard isHapticsEnabled else { return }
+        keyHaptic.impactOccurred(intensity: intensity)
         keyHaptic.prepare()
     }
 
@@ -1489,10 +1748,12 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func charKeyTapped(_ sender: UIButton) {
-        triggerKeyHaptic()
+        triggerKeyHaptic(intensity: 0.72)
         animateTap(sender, scale: 0.90)
         guard let title = sender.title(for: .normal) else { return }
+        showKeyPopup(for: sender, text: title)
         textDocumentProxy.insertText(title)
+        updateSuggestions()
         if mode == .letters && isShifted && !isCapsLocked {
             isShifted = false
             rebuildKeyRows()
@@ -1500,18 +1761,21 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func spaceTapped() {
-        triggerKeyHaptic()
+        triggerKeyHaptic(intensity: 0.9)
         textDocumentProxy.insertText(" ")
+        updateSuggestions()
     }
 
     @objc private func dotTapped() {
-        triggerKeyHaptic()
+        triggerKeyHaptic(intensity: 0.78)
         textDocumentProxy.insertText(".")
+        updateSuggestions()
     }
 
     @objc private func enterTapped() {
-        triggerKeyHaptic()
+        triggerKeyHaptic(intensity: 1.0)
         textDocumentProxy.insertText("\n")
+        updateSuggestions()
     }
 
     @objc private func backspaceDown() {

@@ -11,6 +11,7 @@ private enum BridgeConfig {
     static let keyManualTerms = "manual_terms_json"
     static let keyIsDark = "is_dark"
     static let keyTrailingSpace = "trailing_space_enabled"
+    static let keyHapticsEnabled = "kb_haptics_enabled"
 
     static let keyMicWarm = "mic_session_warm"
     static let keyHeartbeat = "mic_session_heartbeat"
@@ -782,7 +783,7 @@ private final class OverlayMarkView: UIView {
         }
     }
 
-    @objc func syncState(token: String, deviceId: String, manualTermsJson: String, isDark: Bool, trailingSpace: Bool) {
+    @objc func syncState(token: String, deviceId: String, manualTermsJson: String, isDark: Bool, trailingSpace: Bool, hapticsEnabled: Bool) {
         if !token.isEmpty {
             sharedDefaults?.set(token, forKey: BridgeConfig.keyToken)
         }
@@ -790,6 +791,7 @@ private final class OverlayMarkView: UIView {
         sharedDefaults?.set(manualTermsJson, forKey: BridgeConfig.keyManualTerms)
         sharedDefaults?.set(isDark, forKey: BridgeConfig.keyIsDark)
         sharedDefaults?.set(trailingSpace, forKey: BridgeConfig.keyTrailingSpace)
+        sharedDefaults?.set(hapticsEnabled, forKey: BridgeConfig.keyHapticsEnabled)
         sharedDefaults?.synchronize()
     }
 
@@ -818,7 +820,8 @@ public func verbatim_ios_sync_state(
     _ deviceIdPtr: UnsafePointer<CChar>?,
     _ manualTermsPtr: UnsafePointer<CChar>?,
     _ isDark: Bool,
-    _ trailingSpace: Bool
+    _ trailingSpace: Bool,
+    _ hapticsEnabled: Bool
 ) {
     let token = tokenPtr.map { String(cString: $0) } ?? ""
     let deviceId = deviceIdPtr.map { String(cString: $0) } ?? ""
@@ -828,7 +831,8 @@ public func verbatim_ios_sync_state(
         deviceId: deviceId,
         manualTermsJson: manualTerms,
         isDark: isDark,
-        trailingSpace: trailingSpace
+        trailingSpace: trailingSpace,
+        hapticsEnabled: hapticsEnabled
     )
 }
 

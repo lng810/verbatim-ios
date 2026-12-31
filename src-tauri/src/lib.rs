@@ -6,6 +6,7 @@ unsafe extern "C" {
         manual_terms_json: *const std::ffi::c_char,
         is_dark: bool,
         trailing_space: bool,
+        haptics_enabled: bool,
     );
     fn verbatim_ios_clear_token();
     fn verbatim_ios_open_settings();
@@ -38,6 +39,7 @@ fn sync_ios_state(
     is_dark: bool,
     trailing_space: bool,
     clear_token: Option<bool>,
+    haptics_enabled: Option<bool>,
 ) {
     #[cfg(target_os = "ios")]
     unsafe {
@@ -53,10 +55,11 @@ fn sync_ios_state(
             c_terms.as_ptr(),
             is_dark,
             trailing_space,
+            haptics_enabled.unwrap_or(true),
         );
     }
     #[cfg(not(target_os = "ios"))]
-    let _ = (token, device_id, manual_terms_json, is_dark, trailing_space, clear_token);
+    let _ = (token, device_id, manual_terms_json, is_dark, trailing_space, clear_token, haptics_enabled);
 }
 
 #[tauri::command]

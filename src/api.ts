@@ -234,6 +234,7 @@ export function syncKeyboardPrefs(
   } catch {}
   if (!window.VerbatimAndroid) {
     const trailingSpace = localStorage.getItem("verbatim-mobile-trailing-space") === "true";
+    const hapticsEnabled = localStorage.getItem("verbatim-mobile-kb-haptics") !== "false";
     callTauriCommand("sync_ios_state", {
       token,
       deviceId,
@@ -241,6 +242,7 @@ export function syncKeyboardPrefs(
       isDark,
       trailingSpace,
       clearToken: false,
+      hapticsEnabled,
     });
   }
 }
@@ -814,6 +816,17 @@ export async function updateCloudSettings(payload: {
   const token = getSessionToken();
   if (!token) return;
   await apiJsonRequest("POST", `${WORKER_BASE_URL}/sync/settings`, payload);
+}
+
+export async function renameCloudDevice(displayName: string): Promise<void> {
+  const token = getSessionToken();
+  const trimmed = displayName.trim();
+  if (!token || !trimmed) return;
+  await apiJsonRequest("POST", "/sync/stats", {
+    mode: "rename_device",
+    device_id: getDeviceId(),
+    display_name: trimmed,
+  });
 }
 
 export function syncKeyboardTrailingSpace(enabled: boolean): void {
