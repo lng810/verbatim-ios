@@ -53,6 +53,10 @@ export interface HistoryItem {
   deviceId?: string;
   deviceName?: string;
   deviceType?: string;
+  source?: "dictation" | "file";
+  fileName?: string;
+  translatedTo?: string;
+  rewriteInstruction?: string;
   hasAudio?: boolean;
   audioExpiresAt?: string | null;
   createdAt: number;
@@ -807,9 +811,17 @@ export function syncKeyboardTrailingSpace(enabled: boolean): void {
   }
 }
 
+export interface DictateOptions {
+  diarize?: boolean;
+  skipCleanup?: boolean;
+  translateTo?: string;
+  rewriteInstruction?: string;
+}
+
 export async function dictateAudio(
   audioBlob: Blob,
-  manualTerms: ManualTerm[]
+  manualTerms: ManualTerm[],
+  options?: DictateOptions
 ): Promise<DictateResponse> {
   const mime = (audioBlob.type || "audio/webm").split(";")[0].trim() || "audio/webm";
   const ext = mime.includes("mp4") || mime.includes("m4a")
@@ -819,7 +831,7 @@ export async function dictateAudio(
       : "webm";
 
   // Prefer native Android HTTP upload (avoids WebView FormData/Blob "Failed to fetch" quirk)
-  if (window.VerbatimAndroid?.dictateBase64) {
+  if (!options?.diarize && !options?.skipCleanup && !options?.translateTo && !options?.rewriteInstruction && window.VerbatimAndroid?.dictateBase64) {
     const audioB64 = await blobToBase64(audioBlob);
     const reqId = `d-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     return new Promise<DictateResponse>((resolve, reject) => {
@@ -861,6 +873,20 @@ export async function dictateAudio(
   if (region) fd.append("user_region", region);
   if (manualTerms.length > 0) {
     fd.append("manual_terms", JSON.stringify(manualTerms));
+  }
+  if (options?.diarize === false) {
+    fd.append("speakers", "single");
+  } else if (options?.diarize === true) {
+    fd.append("speakers", "multi");
+  }
+  if (options?.skipCleanup) {
+    fd.append("skip_cleanup", "true");
+  }
+  if (options?.translateTo) {
+    fd.append("translate_to", options.translateTo);
+  }
+  if (options?.rewriteInstruction) {
+    fd.append("rewrite_instruction", options.rewriteInstruction);
   }
 
   const res = await fetch(`${WORKER_BASE_URL}/dictate`, {

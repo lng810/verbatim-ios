@@ -63,6 +63,19 @@ const AUTO_TERMS_KEY = "verbatim-mobile-auto-terms";
 const THEME_KEY = "verbatim-mobile-theme";
 const DEVICE_LABEL_KEY = "verbatim-mobile-device-label";
 const DAILY_STATS_KEY = "verbatim-mobile-daily-stats";
+const APP_AWARE_KEY = "verbatim-mobile-app-aware";
+const USER_REGION_KEY = "verbatim-user-region";
+const FILE_SPEAKERS_KEY = "verbatim-file-speakers";
+const FILE_CLEANUP_KEY = "verbatim-file-cleanup-mode";
+const FILE_TIMESTAMPS_KEY = "verbatim-file-timestamps";
+const TRANSLATE_ENABLED_KEY = "verbatim-translate-enabled";
+const TRANSLATE_LANGUAGE_KEY = "verbatim-translate-language";
+const REWRITE_ENABLED_KEY = "verbatim-rewrite-enabled";
+
+const isIOSDevice =
+  typeof navigator !== "undefined" &&
+  (/iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 const DEVICE_STATS_KEY = "verbatim-mobile-device-stats";
 const PRODUCT_NAME_STYLE_KEY = "verbatim-mobile-product-name-style";
 const TRAILING_SPACE_KEY = "verbatim-mobile-trailing-space";
@@ -322,7 +335,7 @@ export default function App() {
   const [deviceLabel, setDeviceLabel] = useState<string>(() => {
     const saved = (localStorage.getItem(DEVICE_LABEL_KEY) || "").trim();
     if (saved) return saved;
-    return getFriendlyDeviceName() || "Android";
+    return getFriendlyDeviceName() || (isIOSDevice ? "iPhone" : "Android");
   });
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "synced" | "error">("idle");
   const [kbEnabled, setKbEnabled] = useState<boolean>(() => isKeyboardEnabled());
@@ -348,6 +361,63 @@ export default function App() {
   const [trailingSpaceEnabled, setTrailingSpaceEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem(TRAILING_SPACE_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [appAwareEnabled, setAppAwareEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(APP_AWARE_KEY) !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const [userRegionPref, setUserRegionPref] = useState<"auto" | "UK" | "US">(() => {
+    try {
+      const saved = localStorage.getItem(USER_REGION_KEY);
+      if (saved === "UK" || saved === "US") return saved;
+    } catch {}
+    return "auto";
+  });
+  const [fileSpeakers, setFileSpeakers] = useState<"multi" | "single">(() => {
+    try {
+      return localStorage.getItem(FILE_SPEAKERS_KEY) === "single" ? "single" : "multi";
+    } catch {
+      return "multi";
+    }
+  });
+  const [fileCleanup, setFileCleanup] = useState<"clean" | "verbatim">(() => {
+    try {
+      return localStorage.getItem(FILE_CLEANUP_KEY) === "verbatim" ? "verbatim" : "clean";
+    } catch {
+      return "clean";
+    }
+  });
+  const [fileTimestamps, setFileTimestamps] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(FILE_TIMESTAMPS_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [historySourceFilter, setHistorySourceFilter] = useState<"all" | "dictation" | "translated" | "rewrite" | "file">("all");
+  const [translateEnabled, setTranslateEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(TRANSLATE_ENABLED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [translateLanguage, setTranslateLanguage] = useState<string>(() => {
+    try {
+      return localStorage.getItem(TRANSLATE_LANGUAGE_KEY) || "Spanish (Spain)";
+    } catch {
+      return "Spanish (Spain)";
+    }
+  });
+  const [rewriteEnabled, setRewriteEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(REWRITE_ENABLED_KEY) === "1";
     } catch {
       return false;
     }
@@ -470,6 +540,10 @@ export default function App() {
         setTrailingSpaceEnabled(snap.trailing_space_enabled);
         try { localStorage.setItem(TRAILING_SPACE_KEY, String(snap.trailing_space_enabled)); } catch {}
         syncKeyboardTrailingSpace(snap.trailing_space_enabled);
+      }
+      if (typeof snap.app_aware_enabled === "boolean") {
+        setAppAwareEnabled(snap.app_aware_enabled);
+        try { localStorage.setItem(APP_AWARE_KEY, String(snap.app_aware_enabled)); } catch {}
       }
 
       if (snap.stats) {
@@ -1332,7 +1406,10 @@ export default function App() {
     setFileStatus("processing");
     setFileError("");
     try {
-      const res = await dictateAudio(selectedFile, manualTerms);
+      const res = await dictateAudio(selectedFile, manualTerms, {
+        diarize: fileSpeakers === "multi",
+        skipCleanup: fileCleanup === "verbatim",
+      });
       const text = (res.text || "").trim();
       if (!text) {
         setFileStatus("error");
@@ -1349,8 +1426,10 @@ export default function App() {
         words,
         durationSec: 1,
         wpm: words,
+        source: "file",
+        fileName: selectedFile.name,
         deviceId: getDeviceId(),
-        deviceName: deviceLabel.trim() || "Android",
+        deviceName: deviceLabel.trim() || (isIOSDevice ? "iPhone" : "Android"),
         deviceType: "Phone",
         createdAt: Date.now(),
       };
@@ -1598,17 +1677,29 @@ export default function App() {
   const avgWordsPerRun = totalRuns > 0 ? Math.round(totalWords / totalRuns) : 0;
   const maxDeviceWords = Math.max(1, ...activeDevices.map((d) => Number(d.words) || 0));
 
+  const liveHistory = effectiveHistory.filter((item) => item.source !== "file");
+  const timedEntries = liveHistory.filter((item) => item.durationSec && item.durationSec > 0);
+  const timedWords = timedEntries.reduce((sum, item) => sum + item.words, 0);
+  const timedSeconds = timedEntries.reduce((sum, item) => sum + (item.durationSec || 0), 0);
+  const cloudSpeechSeconds = Array.from(dailyMap.values()).reduce((sum, d) => sum + d.speechSec, 0);
+  const effectiveSpeechSeconds = timedSeconds > 0 ? timedSeconds : cloudSpeechSeconds;
+  const effectiveTimedWords = timedSeconds > 0 ? timedWords : totalWords;
   const avgWpm =
-    effectiveHistory.length > 0
-      ? Math.round(effectiveHistory.reduce((sum, item) => sum + item.wpm, 0) / effectiveHistory.length)
-      : 0;
+    effectiveSpeechSeconds > 0 && effectiveTimedWords > 0
+      ? Math.round((effectiveTimedWords / effectiveSpeechSeconds) * 60)
+      : totalWords > 0
+        ? 140
+        : 0;
   const typingBaselineWpm = 40;
   const speedMultiplier = avgWpm > 0 ? (avgWpm / typingBaselineWpm).toFixed(1) : "—";
-  const typingSeconds = totalWords > 0 ? (totalWords / typingBaselineWpm) * 60 : 0;
-  const speakingSeconds =
-    avgWpm > 0
-      ? (totalWords / avgWpm) * 60
-      : Array.from(dailyMap.values()).reduce((sum, d) => sum + d.speechSec, 0);
+  const typingSeconds = totalWords > 0 ? Math.round((totalWords / typingBaselineWpm) * 60) : 0;
+  const speakingSeconds = Math.round(
+    effectiveSpeechSeconds > 0
+      ? effectiveSpeechSeconds
+      : avgWpm > 0
+        ? (totalWords / avgWpm) * 60
+        : 0
+  );
   const savedSeconds = Math.max(0, typingSeconds - speakingSeconds);
   const savedFormatted = formatSavedDuration(savedSeconds);
   const gaugePct = Math.min(1, Math.max(0, avgWpm / 200));
@@ -2071,7 +2162,89 @@ export default function App() {
                 </div>
               </>
             ) : (
-              <div className="stack" style={{ flex: 1, gap: 14 }}>
+              <div className="stack" style={{ flex: 1, gap: 12 }}>
+                <div className="card" style={{ padding: 12, gap: 10 }}>
+                  <div>
+                    <div className="card-sub" style={{ marginBottom: 6 }}>Speakers</div>
+                    <div className="segmented">
+                      <button
+                        type="button"
+                        className={`seg-btn ${fileSpeakers === "multi" ? "active" : ""}`}
+                        onClick={() => {
+                          setFileSpeakers("multi");
+                          try { localStorage.setItem(FILE_SPEAKERS_KEY, "multi"); } catch {}
+                        }}
+                      >
+                        Multiple speakers
+                      </button>
+                      <button
+                        type="button"
+                        className={`seg-btn ${fileSpeakers === "single" ? "active" : ""}`}
+                        onClick={() => {
+                          setFileSpeakers("single");
+                          try { localStorage.setItem(FILE_SPEAKERS_KEY, "single"); } catch {}
+                        }}
+                      >
+                        1 speaker
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    <div>
+                      <div className="card-sub" style={{ marginBottom: 6 }}>Cleanup</div>
+                      <div className="segmented">
+                        <button
+                          type="button"
+                          className={`seg-btn ${fileCleanup === "clean" ? "active" : ""}`}
+                          onClick={() => {
+                            setFileCleanup("clean");
+                            try { localStorage.setItem(FILE_CLEANUP_KEY, "clean"); } catch {}
+                          }}
+                        >
+                          Clean
+                        </button>
+                        <button
+                          type="button"
+                          className={`seg-btn ${fileCleanup === "verbatim" ? "active" : ""}`}
+                          onClick={() => {
+                            setFileCleanup("verbatim");
+                            try { localStorage.setItem(FILE_CLEANUP_KEY, "verbatim"); } catch {}
+                          }}
+                        >
+                          Exact
+                        </button>
+                      </div>
+                    </div>
+                    <div style={{ opacity: fileSpeakers === "single" ? 0.45 : 1, transition: "opacity 140ms ease" }}>
+                      <div className="card-sub" style={{ marginBottom: 6 }}>Timestamps</div>
+                      <div className="segmented">
+                        <button
+                          type="button"
+                          className={`seg-btn ${!fileTimestamps ? "active" : ""}`}
+                          disabled={fileSpeakers === "single"}
+                          onClick={() => {
+                            setFileTimestamps(false);
+                            try { localStorage.setItem(FILE_TIMESTAMPS_KEY, "false"); } catch {}
+                          }}
+                        >
+                          Off
+                        </button>
+                        <button
+                          type="button"
+                          className={`seg-btn ${fileTimestamps ? "active" : ""}`}
+                          disabled={fileSpeakers === "single"}
+                          onClick={() => {
+                            setFileTimestamps(true);
+                            try { localStorage.setItem(FILE_TIMESTAMPS_KEY, "true"); } catch {}
+                          }}
+                        >
+                          On
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -2166,26 +2339,86 @@ export default function App() {
           </div>
         )}
 
-        {tab === "history" && (
+        {tab === "history" && (() => {
+          const filteredHistory = history.filter((item) => {
+            if (historySourceFilter === "dictation") {
+              return item.source !== "file" && !item.translatedTo && !item.rewriteInstruction;
+            }
+            if (historySourceFilter === "translated") return Boolean(item.translatedTo);
+            if (historySourceFilter === "rewrite") return Boolean(item.rewriteInstruction);
+            if (historySourceFilter === "file") return item.source === "file";
+            return true;
+          });
+          return (
           <div key="tab-history" className="tab-panel stack">
             <div className="row-between">
-              <div className="card-title">History ({history.length})</div>
+              <div className="card-title">History ({filteredHistory.length})</div>
+            </div>
+
+            <div className="filter-scroll" role="tablist" aria-label="Filter history">
+              {(
+                [
+                  ["all", "All"],
+                  ["dictation", "Dictation"],
+                  ["translated", "Translated"],
+                  ["rewrite", "Rewritten"],
+                  ["file", "Files"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`filter-chip${historySourceFilter === id ? " active" : ""}`}
+                  onClick={() => setHistorySourceFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
 
             {audioError && <div className="error-banner">{audioError}</div>}
 
-            {history.length === 0 ? (
+            {filteredHistory.length === 0 ? (
               <div className="card">
                 <div className="card-sub">
-                  Your cleaned dictations and verified product pills will show up here.
+                  {history.length === 0
+                    ? "Your cleaned dictations and verified product pills will show up here."
+                    : "No items match this filter yet."}
                 </div>
               </div>
             ) : (
-              history.map((item) => (
+              filteredHistory.map((item) => (
                 <div key={item.id} className="card">
-                  <div className="result-text" style={{ fontSize: 14 }}>
+                  {(item.source === "file" || item.translatedTo || item.rewriteInstruction) && (
+                    <div className="mode-pill-row">
+                      {item.source === "file" && (
+                        <span className="mode-pill">
+                          {item.fileName ? `File · ${item.fileName}` : "File"}
+                        </span>
+                      )}
+                      {item.translatedTo && (
+                        <span className="mode-pill translate">
+                          English → {item.translatedTo}
+                        </span>
+                      )}
+                      {item.rewriteInstruction && (
+                        <>
+                          <span className="mode-pill rewrite">Rewrite</span>
+                          <span className="rewrite-instruction-muted">
+                            “{item.rewriteInstruction}”
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  <div className="result-text" style={{ fontSize: 14, whiteSpace: "pre-wrap" }}>
                     {item.text}
                   </div>
+                  {(item.translatedTo || item.rewriteInstruction) && item.rawText && (
+                    <div className="history-original-line">
+                      <strong>Original:</strong> {item.rawText}
+                    </div>
+                  )}
                   {item.verifiedTerms.length > 0 && (
                     <div className="pills-row">
                       {item.verifiedTerms.map((term) => (
@@ -2261,7 +2494,8 @@ export default function App() {
               ))
             )}
           </div>
-        )}
+          );
+        })()}
 
         {tab === "account" && accountView === "dictionary" && (
           <div key="tab-account-dict" className="tab-panel stack">
@@ -2696,8 +2930,49 @@ export default function App() {
                 style={{ height: 42, fontSize: 13.5 }}
                 value={deviceLabel}
                 onChange={(e) => setDeviceLabel(e.target.value)}
-                placeholder="e.g. Redmi Note 12 Pro 5G"
+                placeholder={isIOSDevice ? "e.g. iPhone 15 Pro" : "e.g. Redmi Note 12 Pro 5G"}
               />
+              <div className="card-sub" style={{ marginTop: 8 }}>Language &amp; spelling</div>
+              <div className="segmented three">
+                {(["auto", "UK", "US"] as const).map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    className={`seg-btn ${userRegionPref === opt ? "active" : ""}`}
+                    onClick={() => {
+                      setUserRegionPref(opt);
+                      try {
+                        if (opt === "auto") localStorage.removeItem(USER_REGION_KEY);
+                        else localStorage.setItem(USER_REGION_KEY, opt);
+                      } catch {}
+                    }}
+                  >
+                    {opt === "auto" ? "Auto" : opt}
+                  </button>
+                ))}
+              </div>
+              <div className="card-sub" style={{ marginTop: 8 }}>Tailor to active app</div>
+              <div className="segmented">
+                {([true, false] as const).map((opt) => (
+                  <button
+                    key={String(opt)}
+                    type="button"
+                    className={`seg-btn ${appAwareEnabled === opt ? "active" : ""}`}
+                    onClick={() => {
+                      setAppAwareEnabled(opt);
+                      try { localStorage.setItem(APP_AWARE_KEY, String(opt)); } catch {}
+                      if (session?.user) {
+                        updateCloudSettings({ app_aware_enabled: opt }).catch(() => {});
+                      }
+                    }}
+                  >
+                    {opt ? "On" : "Off"}
+                  </button>
+                ))}
+              </div>
+              <div className="card-sub" style={{ fontSize: 11.5, marginTop: 2 }}>
+                Matches tone to chat, email, docs or code apps (synced across devices).
+              </div>
               <div className="card-sub" style={{ marginTop: 8 }}>Product names</div>
               <div className="segmented">
                 {(["spoken", "official"] as const).map((opt) => (
@@ -2746,6 +3021,80 @@ export default function App() {
             </div>
 
             <div className="card">
+              <div className="card-title">Translate &amp; Rewrite</div>
+              <div className="card-sub">Translate mode</div>
+              <div className="segmented">
+                {([false, true] as const).map((opt) => (
+                  <button
+                    key={String(opt)}
+                    type="button"
+                    className={`seg-btn ${translateEnabled === opt ? "active" : ""}`}
+                    onClick={() => {
+                      setTranslateEnabled(opt);
+                      try { localStorage.setItem(TRANSLATE_ENABLED_KEY, opt ? "1" : "0"); } catch {}
+                    }}
+                  >
+                    {opt ? "On" : "Off"}
+                  </button>
+                ))}
+              </div>
+              {translateEnabled && (
+                <div style={{ marginTop: 8 }}>
+                  <div className="card-sub" style={{ marginBottom: 6 }}>Target language</div>
+                  <select
+                    className="input"
+                    style={{ height: 42, fontSize: 13.5 }}
+                    value={translateLanguage}
+                    onChange={(e) => {
+                      setTranslateLanguage(e.target.value);
+                      try { localStorage.setItem(TRANSLATE_LANGUAGE_KEY, e.target.value); } catch {}
+                    }}
+                  >
+                    {[
+                      "Spanish (Spain)",
+                      "Spanish (Latin America)",
+                      "French",
+                      "German",
+                      "Italian",
+                      "Portuguese (Brazil)",
+                      "Portuguese (Portugal)",
+                      "Dutch",
+                      "Polish",
+                      "Japanese",
+                      "Korean",
+                      "Mandarin (Simplified)",
+                      "Mandarin (Traditional, Taiwan)",
+                      "Cantonese (Traditional, Hong Kong)",
+                      "Arabic",
+                      "Hindi",
+                    ].map((lang) => (
+                      <option key={lang} value={lang}>{lang}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className="card-sub" style={{ marginTop: 8 }}>Rewrite mode</div>
+              <div className="segmented">
+                {([false, true] as const).map((opt) => (
+                  <button
+                    key={String(opt)}
+                    type="button"
+                    className={`seg-btn ${rewriteEnabled === opt ? "active" : ""}`}
+                    onClick={() => {
+                      setRewriteEnabled(opt);
+                      try { localStorage.setItem(REWRITE_ENABLED_KEY, opt ? "1" : "0"); } catch {}
+                    }}
+                  >
+                    {opt ? "On" : "Off"}
+                  </button>
+                ))}
+              </div>
+              <div className="card-sub" style={{ fontSize: 11.5, marginTop: 2 }}>
+                Tags translated and rewritten items in History, matching Windows.
+              </div>
+            </div>
+
+            <div className="card">
               <div className="card-title">Audio</div>
               <div className="card-sub">Sound effects</div>
               <div className="segmented">
@@ -2765,7 +3114,9 @@ export default function App() {
                 ))}
               </div>
               <div className="card-sub" style={{ fontSize: 11.5, marginTop: 2 }}>
-                Subtle chimes for start, stop, done, and cancel. Plays only when your phone isn&apos;t on silent or vibrate.
+                {isIOSDevice
+                  ? "Subtle chimes for start, stop, done and cancel."
+                  : "Subtle chimes for start, stop, done, and cancel. Plays only when your phone isn\u2019t on silent or vibrate."}
               </div>
 
               <div className={`sound-theme-picker${soundsEnabled ? "" : " disabled"}`} aria-disabled={!soundsEnabled} style={{ marginTop: 8 }}>
@@ -2871,13 +3222,13 @@ export default function App() {
                                     }}
                                   >
                                     <svg
-                                      width="10"
-                                      height="10"
+                                      width="15"
+                                      height="15"
                                       viewBox="0 0 14 14"
                                       fill="currentColor"
                                       aria-hidden="true"
                                     >
-                                      <path d="M4.6 3.6L10.6 7L4.6 10.4Z" />
+                                      <path d="M4.2 3.1L11.0 7L4.2 10.9Z" />
                                     </svg>
                                   </button>
                                 </div>
@@ -2895,7 +3246,9 @@ export default function App() {
             <div className="card">
               <div className="card-title">Verbatim Keyboard</div>
               <div className="card-sub">
-                Dictate into WhatsApp, Gmail, or any app—with a built-in ABC keyboard so you never have to switch back to Gboard.
+                {isIOSDevice
+                  ? "Dictate directly inside Messages, Notes, Safari or any app with zero app switching and built-in ABC keys."
+                  : "Dictate into WhatsApp, Gmail, or any app\u2014with a built-in ABC keyboard so you never have to switch back to Gboard."}
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 <button

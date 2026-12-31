@@ -142,18 +142,48 @@ export function getEffectiveSoundTheme(overrideTheme?: SoundThemeId): SoundTheme
   return meta.id;
 }
 
+function ensurePlaybackSession() {
+  try {
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    if (nav.audioSession && nav.audioSession.type !== "playback") {
+      nav.audioSession.type = "playback";
+    }
+  } catch {
+    // ignore on platforms without AudioSession API
+  }
+}
+
 function getAudioContext(ignoreGuards = false): AudioContext | null {
   if (!ignoreGuards) {
     if (!getSavedSoundsEnabled()) return null;
     if (!isPhoneRingerNormal()) return null;
   }
+  const AudioCtx =
+    window.AudioContext ||
+    (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
   if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
-    sharedAudioCtx = new AudioContext();
+    sharedAudioCtx = new AudioCtx();
   }
-  if (sharedAudioCtx.state === "suspended") {
-    sharedAudioCtx.resume().catch(() => {});
-  }
+  ensurePlaybackSession();
   return sharedAudioCtx;
+}
+
+function runWithResumedContext(ctx: AudioContext, fn: (c: AudioContext) => void) {
+  if (ctx.state === "suspended") {
+    ctx
+      .resume()
+      .then(() => fn(ctx))
+      .catch(() => {
+        try {
+          fn(ctx);
+        } catch {
+          // ignore
+        }
+      });
+  } else {
+    fn(ctx);
+  }
 }
 
 function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -405,7 +435,7 @@ function playCue(cue: SoundCue) {
   const ctx = getAudioContext();
   if (!ctx) return;
   const theme = getEffectiveSoundTheme();
-  THEME_PLAYERS[theme][cue](ctx);
+  runWithResumedContext(ctx, (c) => THEME_PLAYERS[theme][cue](c));
 }
 
 export function playStartSound() {
@@ -439,12 +469,14 @@ export function playSoundThemePreview(
   const ctx = getAudioContext(true);
   if (!ctx) return;
   const player = THEME_PLAYERS[themeId] ?? THEME_PLAYERS[DEFAULT_SOUND_THEME];
-  if (cue !== "flow") {
-    player[cue](ctx);
-    return;
-  }
-  player.start(ctx);
-  previewTimers.push(window.setTimeout(() => player.stop(ctx), 620));
-  previewTimers.push(window.setTimeout(() => player.done(ctx), 1200));
-  previewTimers.push(window.setTimeout(() => player.cancel(ctx), 1900));
+  runWithResumedContext(ctx, (c) => {
+    if (cue !== "flow") {
+      player[cue](c);
+      return;
+    }
+    player.start(c);
+    previewTimers.push(window.setTimeout(() => player.stop(c), 620));
+    previewTimers.push(window.setTimeout(() => player.done(c), 1200));
+    previewTimers.push(window.setTimeout(() => player.cancel(c), 1900));
+  });
 }

@@ -649,10 +649,50 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func updateModeUI() {
-        voiceContainer.isHidden = mode != .voice
-        keysContainer.isHidden = mode == .voice
+        let target = mode == .voice ? voiceContainer : keysContainer
+        let other = mode == .voice ? keysContainer : voiceContainer
         if mode != .voice {
             rebuildKeyRows()
+        }
+        other.isHidden = true
+        other.alpha = 1
+        target.isHidden = false
+        target.alpha = 0
+        target.transform = CGAffineTransform(scaleX: 0.97, y: 0.97).translatedBy(x: 0, y: 6)
+        UIView.animate(
+            withDuration: 0.24,
+            delay: 0,
+            usingSpringWithDamping: 0.84,
+            initialSpringVelocity: 0.4,
+            options: [.allowUserInteraction, .curveEaseOut]
+        ) {
+            target.alpha = 1
+            target.transform = .identity
+        }
+    }
+
+    private func animateTap(_ view: UIView, scale: CGFloat = 0.92) {
+        view.transform = CGAffineTransform(scaleX: scale, y: scale)
+        UIView.animate(
+            withDuration: 0.26,
+            delay: 0,
+            usingSpringWithDamping: 0.56,
+            initialSpringVelocity: 0.5,
+            options: [.allowUserInteraction]
+        ) {
+            view.transform = .identity
+        }
+    }
+
+    private func setStatus(_ text: String, color: UIColor) {
+        if statusLabel.text == text && statusLabel.textColor == color { return }
+        UIView.transition(
+            with: statusLabel,
+            duration: 0.16,
+            options: [.transitionCrossDissolve, .allowUserInteraction]
+        ) {
+            self.statusLabel.text = text
+            self.statusLabel.textColor = color
         }
     }
 
@@ -670,8 +710,7 @@ final class KeyboardViewController: UIInputViewController {
             micIconView.isHidden = false
             micIconView.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .semibold))
             waveformView.isHidden = true
-            statusLabel.text = "Starting mic\u{2026}"
-            statusLabel.textColor = isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1)
+            setStatus("Starting mic\u{2026}", color: isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1))
             animatePulse(active: true)
         case .listening:
             micIconView.isHidden = true
@@ -680,33 +719,27 @@ final class KeyboardViewController: UIInputViewController {
             let elapsed = max(0, Int(Date().timeIntervalSince1970 - captureStartedAt))
             let remaining = max(0, SharedConfig.maxDurationSec - elapsed)
             if remaining <= 60 {
-                statusLabel.text = "Listening \u{00B7} \(remaining)s left"
-                statusLabel.textColor = .systemOrange
+                setStatus("Listening \u{00B7} \(remaining)s left", color: .systemOrange)
             } else {
-                statusLabel.text = "Listening \u{00B7} \(elapsed)s"
-                statusLabel.textColor = isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1)
+                setStatus("Listening \u{00B7} \(elapsed)s", color: isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1))
             }
             animatePulse(active: true)
         case .transcribing:
             micIconView.isHidden = false
             micIconView.image = UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28, weight: .semibold))
             waveformView.isHidden = true
-            statusLabel.text = "Transcribing\u{2026}"
-            statusLabel.textColor = isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1)
+            setStatus("Transcribing\u{2026}", color: isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1))
             animatePulse(active: false)
         case .idle:
             micIconView.isHidden = false
             micIconView.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .semibold))
             waveformView.isHidden = true
             if let err = captureError, !err.isEmpty {
-                statusLabel.text = err
-                statusLabel.textColor = .systemRed
+                setStatus(err, color: .systemRed)
             } else if !signedIn {
-                statusLabel.text = "Sign in to dictate"
-                statusLabel.textColor = isDark ? UIColor(white: 0.65, alpha: 1) : UIColor(white: 0.42, alpha: 1)
+                setStatus("Sign in to dictate", color: isDark ? UIColor(white: 0.65, alpha: 1) : UIColor(white: 0.42, alpha: 1))
             } else {
-                statusLabel.text = "Tap to dictate"
-                statusLabel.textColor = isDark ? UIColor(white: 0.65, alpha: 1) : UIColor(white: 0.42, alpha: 1)
+                setStatus("Tap to dictate", color: isDark ? UIColor(white: 0.65, alpha: 1) : UIColor(white: 0.42, alpha: 1))
             }
             animatePulse(active: false)
         }
@@ -738,6 +771,7 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func micTapped() {
         micHaptic.impactOccurred()
+        animateTap(micButton, scale: 0.88)
         guard let shared = shared else {
             captureError = "Enable Full Access in Settings"
             refreshVoiceState()
@@ -1046,6 +1080,7 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func charKeyTapped(_ sender: UIButton) {
         triggerKeyHaptic()
+        animateTap(sender, scale: 0.90)
         guard let title = sender.title(for: .normal) else { return }
         textDocumentProxy.insertText(title)
         if mode == .letters && isShifted && !isCapsLocked {
