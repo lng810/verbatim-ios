@@ -518,6 +518,7 @@ export default function App() {
   const testAnimRef = useRef<number | null>(null);
   const testCtxRef = useRef<AudioContext | null>(null);
   const handledAuthUrlsRef = useRef<Set<string>>(new Set());
+  const edgeSwipeRef = useRef<{ x: number; y: number } | null>(null);
   const onboardingRef = useRef({ showOnboarding, onboardingStep });
   onboardingRef.current = { showOnboarding, onboardingStep };
 
@@ -1844,7 +1845,33 @@ export default function App() {
         })()}
       </header>
 
-      <main className="main-scroll">
+      <main
+        className="main-scroll"
+        onTouchStart={(e) => {
+          if (tab !== "account" || accountView === "main") {
+            edgeSwipeRef.current = null;
+            return;
+          }
+          const t = e.touches[0];
+          if (t && t.clientX <= 28) {
+            edgeSwipeRef.current = { x: t.clientX, y: t.clientY };
+          } else {
+            edgeSwipeRef.current = null;
+          }
+        }}
+        onTouchEnd={(e) => {
+          const start = edgeSwipeRef.current;
+          edgeSwipeRef.current = null;
+          if (!start || tab !== "account" || accountView === "main") return;
+          const t = e.changedTouches[0];
+          if (!t) return;
+          const dx = t.clientX - start.x;
+          const dy = t.clientY - start.y;
+          if (dx >= 64 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            setAccountView("main");
+          }
+        }}
+      >
         {availableUpdate && (
           <div className="card" style={{ padding: 13, gap: 8, borderColor: "var(--border-strong)" }}>
             <div className="row-between">
@@ -2580,16 +2607,19 @@ export default function App() {
 
         {tab === "account" && accountView === "dictionary" && (
           <div key="tab-account-dict" className="tab-panel submenu-panel stack">
-            <div className="row-between">
+            <div className="submenu-header">
               <button
                 type="button"
-                className="btn small"
+                className="submenu-back-btn"
                 onClick={() => setAccountView("main")}
               >
-                ← Account
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+                <span>Account</span>
               </button>
-              <div className="card-title" style={{ fontSize: 15 }}>Dictionary</div>
-              <div style={{ width: 70 }} />
+              <div className="submenu-title">Dictionary</div>
+              <div />
             </div>
             <div className="segmented">
               <button
@@ -2705,88 +2735,94 @@ export default function App() {
                 <div className="card-sub">Checking account…</div>
               </div>
             ) : session ? (
-              <div className="card">
-                <div className="row-between">
+              <>
+                <div className="card">
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                     <div className="avatar-circle">{userInitial}</div>
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div className="card-title">
                         {session.user.display_name || session.user.name || session.user.email}
                       </div>
                       <div className="card-sub">{session.user.email}</div>
                     </div>
                   </div>
-                  <span className={`topbar-badge ${badge.cls}`}>{badge.text}</span>
+                  <div className="row-between" style={{ marginTop: 4, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+                    <div>
+                      <div className="card-title" style={{ fontSize: 12.5 }}>Account sync</div>
+                      <div className="card-sub">
+                        {isProOrOwner(displaySession)
+                          ? syncStatus === "syncing"
+                            ? "Syncing History & Dictionary…"
+                            : syncStatus === "error"
+                              ? "Could not reach sync server"
+                              : "History & Dictionary synced"
+                          : "Upgrade to Pro for cross-device sync"}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {(() => {
                   const used = displaySession?.usage?.cloud_words ?? 0;
                   const limit = displaySession?.usage?.word_limit ?? null;
-                  const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
-                  return (
-                    <div className="stack" style={{ gap: 6, marginTop: 6 }}>
-                      <div className="meta-row">
-                        <span>Cloud word limit</span>
+                  const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 100;
+                  const planStr = (displaySession?.user.plan || "free").toLowerCase();
+                  const isOwnerTier = planStr === "owner";
+                  const isProTier = planStr === "pro" || Boolean(displaySession?.user.trial_active);
+                  const isTrial = Boolean(displaySession?.user.trial_active);
+                  const isClickable = !isOwnerTier && (planStr === "free" || isTrial);
+                  const tierClass = isOwnerTier ? "plan-owner" : isProTier ? "plan-pro" : "";
+                  const fillClass = limit
+                    ? pct >= 100
+                      ? "danger"
+                      : pct >= 85
+                        ? "warn"
+                        : ""
+                    : "";
+                  const planCaption = isOwnerTier
+                    ? "Owner · Full access"
+                    : isTrial
+                      ? "Pro Trial"
+                      : isProTier
+                        ? "Pro"
+                        : "Free · Resets Mon UTC";
+                  const inner = (
+                    <>
+                      <div className="row-between" style={{ fontSize: 12.5 }}>
+                        <span style={{ fontWeight: 700 }}>Word limit</span>
+                        <span style={{ fontWeight: 700 }}>
+                          {limit ? `${pct}%` : "∞ Unlimited"}
+                        </span>
+                      </div>
+                      <div className="ios-usage-track">
+                        <div className={`ios-usage-fill ${fillClass}`} style={{ width: `${pct}%` }} />
+                      </div>
+                      <div className="row-between" style={{ fontSize: 12, opacity: 0.85 }}>
                         <span>
                           {limit
                             ? `${used.toLocaleString()} / ${limit.toLocaleString()} words`
-                            : `${used.toLocaleString()} words (Unlimited)`}
+                            : `${used.toLocaleString()} words`}
+                        </span>
+                        <span style={{ fontWeight: isClickable ? 700 : 600 }}>
+                          {isClickable ? "Upgrade →" : badge.text}
                         </span>
                       </div>
-                      {limit && (
-                        <div className="usage-bar">
-                          <div className="usage-fill" style={{ width: `${pct}%` }} />
-                        </div>
-                      )}
-                    </div>
+                      <div style={{ fontSize: 11.5, opacity: 0.65 }}>{planCaption}</div>
+                    </>
+                  );
+                  return isClickable ? (
+                    <button
+                      type="button"
+                      className={`ios-usage-card ${tierClass} clickable`}
+                      onClick={() => openUrl("https://tryverbatim.app/upgrade.html").catch(() => {})}
+                    >
+                      {inner}
+                    </button>
+                  ) : (
+                    <div className={`ios-usage-card ${tierClass}`}>{inner}</div>
                   );
                 })()}
-
-                <div className="row-between" style={{ marginTop: 6, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
-                  <div>
-                    <div className="card-title" style={{ fontSize: 12.5 }}>Account sync</div>
-                    <div className="card-sub">
-                      {isProOrOwner(displaySession)
-                        ? syncStatus === "syncing"
-                          ? "Syncing History & Dictionary…"
-                          : syncStatus === "error"
-                            ? "Could not reach sync server"
-                            : "History & Dictionary synced"
-                        : "Upgrade to Pro for cross-device sync"}
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  className="btn danger"
-                  style={{ marginTop: 6 }}
-                  onClick={async () => {
-                    await logoutSession();
-                    stopPlayback();
-                    setSession(null);
-                    setHistory([]);
-                    setDailyStats([]);
-                    setDeviceStats([]);
-                    setManualTerms([]);
-                    setAutoTerms([]);
-                    setLastResult(null);
-                    setFileResult(null);
-                    setSelectedDay(null);
-                    setSyncStatus("idle");
-                    setAudioRetentionDays(0);
-                    try {
-                      localStorage.removeItem(HISTORY_KEY);
-                      localStorage.removeItem(DAILY_STATS_KEY);
-                      localStorage.removeItem(DEVICE_STATS_KEY);
-                      localStorage.removeItem(MANUAL_TERMS_KEY);
-                      localStorage.removeItem(AUTO_TERMS_KEY);
-                    } catch {}
-                  }}
-                >
-                  Sign out
-                </button>
-              </div>
+              </>
             ) : (
               <div className="card" style={{ alignItems: "center", textAlign: "center", padding: 22 }}>
                 <div className="onboarding-badge" style={{ width: 52, height: 52, borderRadius: 16 }}>
@@ -2902,7 +2938,11 @@ export default function App() {
                 </div>
                 <div>
                   <div className="card-title">Settings</div>
-                  <div className="card-sub">Appearance, device name, keyboard, and updates</div>
+                  <div className="card-sub">
+                    {isIOSDevice
+                      ? "Appearance, device name, keyboard and sounds"
+                      : "Appearance, device name, keyboard, and updates"}
+                  </div>
                 </div>
               </div>
               <svg
@@ -2973,21 +3013,56 @@ export default function App() {
                 </svg>
               </button>
             )}
+
+            {session && (
+              <button
+                type="button"
+                className="btn danger"
+                style={{ marginTop: 4 }}
+                onClick={async () => {
+                  await logoutSession();
+                  stopPlayback();
+                  setSession(null);
+                  setHistory([]);
+                  setDailyStats([]);
+                  setDeviceStats([]);
+                  setManualTerms([]);
+                  setAutoTerms([]);
+                  setLastResult(null);
+                  setFileResult(null);
+                  setSelectedDay(null);
+                  setSyncStatus("idle");
+                  setAudioRetentionDays(0);
+                  try {
+                    localStorage.removeItem(HISTORY_KEY);
+                    localStorage.removeItem(DAILY_STATS_KEY);
+                    localStorage.removeItem(DEVICE_STATS_KEY);
+                    localStorage.removeItem(MANUAL_TERMS_KEY);
+                    localStorage.removeItem(AUTO_TERMS_KEY);
+                  } catch {}
+                }}
+              >
+                Sign out
+              </button>
+            )}
           </div>
         )}
 
         {tab === "account" && accountView === "settings" && (
           <div key="tab-account-settings" className="tab-panel submenu-panel stack">
-            <div className="row-between">
+            <div className="submenu-header">
               <button
                 type="button"
-                className="btn small"
+                className="submenu-back-btn"
                 onClick={() => setAccountView("main")}
               >
-                ← Account
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+                <span>Account</span>
               </button>
-              <div className="card-title" style={{ fontSize: 15 }}>Settings</div>
-              <div style={{ width: 70 }} />
+              <div className="submenu-title">Settings</div>
+              <div />
             </div>
 
             <div className="card">
@@ -3412,17 +3487,19 @@ export default function App() {
 
         {tab === "account" && accountView === "testing" && isOwnerAccount && (
           <div key="tab-account-testing" className="tab-panel submenu-panel stack">
-            <div className="row-between">
+            <div className="submenu-header">
               <button
                 type="button"
-                className="btn ghost small"
+                className="submenu-back-btn"
                 onClick={() => setAccountView("main")}
-                style={{ paddingLeft: 4 }}
               >
-                ← Account
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+                <span>Account</span>
               </button>
-              <div className="card-title" style={{ fontSize: 15 }}>Testing</div>
-              <span style={{ width: 64 }} />
+              <div className="submenu-title">Testing</div>
+              <div />
             </div>
 
             <div className="card">

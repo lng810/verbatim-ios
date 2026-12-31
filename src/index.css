@@ -130,6 +130,45 @@ body,
   animation: tabFadeIn 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.submenu-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 2px 0 12px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.submenu-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  padding: 4px 6px 4px 0;
+  margin-left: -4px;
+  border-radius: 8px;
+  cursor: pointer;
+  justify-self: start;
+  transition: opacity 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.submenu-back-btn:active {
+  opacity: 0.55;
+  transform: scale(0.96);
+}
+
+.submenu-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+  text-align: center;
+}
+
 .submenu-panel {
   animation: submenuPushIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -742,6 +781,150 @@ button.card:active {
   70% { transform: scale(1.1); opacity: 1; }
   100% { transform: scale(1); opacity: 1; }
 }
+
+@keyframes tierShimmerSweep {
+  0% { transform: translateX(-120%) skewX(-18deg); }
+  55%, 100% { transform: translateX(220%) skewX(-18deg); }
+}
+
+.ios-usage-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  padding: 14px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text-primary);
+  text-align: left;
+  width: 100%;
+}
+
+.ios-usage-card.clickable {
+  cursor: pointer;
+}
+
+.ios-usage-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.ios-usage-card.plan-pro {
+  background: linear-gradient(135deg, rgba(217, 164, 65, 0.14), rgba(217, 164, 65, 0.05));
+  border-color: rgba(217, 164, 65, 0.34);
+  color: #92660f;
+}
+
+[data-theme="dark"] .ios-usage-card.plan-pro {
+  background: linear-gradient(135deg, rgba(234, 179, 8, 0.14), rgba(234, 179, 8, 0.04));
+  border-color: rgba(234, 179, 8, 0.32);
+  color: #facc15;
+}
+
+.ios-usage-card.plan-owner {
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.12), rgba(124, 58, 237, 0.04));
+  border-color: rgba(124, 58, 237, 0.28);
+  color: #6d28d9;
+}
+
+[data-theme="dark"] .ios-usage-card.plan-owner {
+  background: linear-gradient(135deg, rgba(167, 139, 250, 0.14), rgba(167, 139, 250, 0.04));
+  border-color: rgba(167, 139, 250, 0.30);
+  color: #c4b5fd;
+}
+
+.ios-usage-card.plan-pro::after,
+.ios-usage-card.plan-owner::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 55%;
+  pointer-events: none;
+  z-index: 0;
+  animation: tierShimmerSweep 4.8s ease-in-out infinite;
+}
+
+.ios-usage-card.plan-pro::after {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 240, 180, 0.38),
+    transparent
+  );
+}
+
+[data-theme="dark"] .ios-usage-card.plan-pro::after {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 224, 130, 0.18),
+    transparent
+  );
+}
+
+.ios-usage-card.plan-owner::after {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(196, 181, 253, 0.30),
+    transparent
+  );
+}
+
+[data-theme="dark"] .ios-usage-card.plan-owner::after {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(196, 181, 253, 0.18),
+    transparent
+  );
+}
+
+.ios-usage-track {
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--border);
+}
+
+.ios-usage-card.plan-pro .ios-usage-track {
+  background: rgba(217, 164, 65, 0.22);
+}
+
+[data-theme="dark"] .ios-usage-card.plan-pro .ios-usage-track {
+  background: rgba(234, 179, 8, 0.2);
+}
+
+.ios-usage-card.plan-owner .ios-usage-track {
+  background: rgba(124, 58, 237, 0.2);
+}
+
+.ios-usage-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ios-usage-card.plan-pro .ios-usage-fill {
+  background: #d9a441;
+}
+
+[data-theme="dark"] .ios-usage-card.plan-pro .ios-usage-fill {
+  background: #facc15;
+}
+
+.ios-usage-card.plan-owner .ios-usage-fill {
+  background: #8b5cf6;
+  opacity: 0.7;
+}
+
+.ios-usage-fill.warn { background: #f59e0b !important; }
+.ios-usage-fill.danger { background: #ef4444 !important; }
 
 .result-card-appear {
   animation: fadeSlideUp 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
