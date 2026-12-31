@@ -73,6 +73,43 @@ const TRANSLATE_ENABLED_KEY = "verbatim-translate-enabled";
 const TRANSLATE_LANGUAGE_KEY = "verbatim-translate-language";
 const REWRITE_ENABLED_KEY = "verbatim-rewrite-enabled";
 
+const TRANSLATE_LANGUAGES = [
+  "Arabic (Modern Standard)",
+  "Arabic (Egyptian)",
+  "Arabic (Levantine)",
+  "Chinese — Mandarin (Simplified)",
+  "Chinese — Mandarin (Traditional, Taiwan)",
+  "Chinese — Cantonese (Traditional, Hong Kong)",
+  "Czech",
+  "Danish",
+  "Dutch",
+  "Finnish",
+  "French (France)",
+  "French (Canada)",
+  "German",
+  "Greek",
+  "Hebrew",
+  "Hindi",
+  "Hungarian",
+  "Indonesian",
+  "Italian",
+  "Japanese",
+  "Korean",
+  "Norwegian",
+  "Polish",
+  "Portuguese (Brazil)",
+  "Portuguese (Portugal)",
+  "Romanian",
+  "Russian",
+  "Spanish (Spain)",
+  "Spanish (Latin America)",
+  "Swedish",
+  "Thai",
+  "Turkish",
+  "Ukrainian",
+  "Vietnamese",
+];
+
 const isIOSDevice =
   typeof navigator !== "undefined" &&
   (/iPad|iPhone|iPod/i.test(navigator.userAgent) ||
@@ -1186,6 +1223,12 @@ export default function App() {
       return;
     }
     try {
+      try {
+        const nav = navigator as Navigator & { audioSession?: { type: string } };
+        if (nav.audioSession) {
+          nav.audioSession.type = "play-and-record";
+        }
+      } catch {}
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       const candidates = [
@@ -2114,75 +2157,70 @@ export default function App() {
 
             {captureMode === "voice" ? (
               <>
-                <div className="result-card">
-                  {lastResult ? (
-                    <>
-                      <div className="result-text">{lastResult.text}</div>
-                      {lastResult.verifiedTerms.length > 0 && (
-                        <div className="pills-row">
-                          {lastResult.verifiedTerms.map((term) => (
-                            <span key={term} className="verified-pill">
-                              <CheckIcon size={11} />
-                              {term}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      <div className="meta-row">
-                        <span>
-                          {lastResult.words} words · {lastResult.wpm} WPM
-                        </span>
-                        <button
-                          type="button"
-                          className="btn small primary"
-                          onClick={() => copyText(lastResult.text, lastResult.id)}
-                        >
-                          {copiedId === lastResult.id ? "Copied" : "Copy text"}
-                        </button>
+                {lastResult && (
+                  <div className="result-card result-card-appear">
+                    <div className="result-text">{lastResult.text}</div>
+                    {lastResult.verifiedTerms.length > 0 && (
+                      <div className="pills-row">
+                        {lastResult.verifiedTerms.map((term) => (
+                          <span key={term} className="verified-pill">
+                            <CheckIcon size={11} />
+                            {term}
+                          </span>
+                        ))}
                       </div>
-                    </>
-                  ) : (
-                    <div className="result-placeholder">
-                      Tap the microphone below and speak naturally. Verbatim removes fillers and false starts, fixes grammar, and web-verifies brand and product names automatically.
+                    )}
+                    <div className="meta-row">
+                      <span>
+                        {lastResult.words} words · {lastResult.wpm} WPM
+                      </span>
+                      <button
+                        type="button"
+                        className="btn small primary"
+                        onClick={() => copyText(lastResult.text, lastResult.id)}
+                      >
+                        {copiedId === lastResult.id ? "Copied" : "Copy text"}
+                      </button>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
 
                 {dictateError && <div className="error-banner">{dictateError}</div>}
 
                 <div className="dictate-center">
-                  {dictateState === "recording" ? (
-                    <div className="waveform" aria-hidden="true">
-                      {waveLevels.map((h, i) => (
-                        <div key={i} className="wave-bar" style={{ height: `${h}px` }} />
-                      ))}
-                    </div>
-                  ) : (
-                    <div style={{ height: 22 }} />
-                  )}
-
-                  <button
-                    type="button"
-                    className={`mic-btn ${dictateState === "recording" ? "recording" : ""} ${dictateState === "processing" ? "processing" : ""}`}
-                    onClick={() => {
-                      if (dictateState === "idle") startRecording();
-                      else if (dictateState === "recording") stopRecording();
-                    }}
-                    disabled={dictateState === "processing"}
-                    aria-label={dictateState === "recording" ? "Stop recording" : "Start recording"}
-                  >
-                    {dictateState === "recording" ? (
-                      <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor">
-                        <rect x="6" y="6" width="12" height="12" rx="3" />
-                      </svg>
-                    ) : (
-                      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                        <line x1="12" x2="12" y1="19" y2="22" />
-                      </svg>
-                    )}
-                  </button>
+                  <div className="mic-btn-wrap">
+                    <div className={`mic-pulse-ring${dictateState === "recording" ? " active" : ""}`} aria-hidden="true" />
+                    <button
+                      type="button"
+                      className={`mic-btn ${dictateState === "recording" ? "recording" : ""} ${dictateState === "processing" ? "processing" : ""}`}
+                      onClick={() => {
+                        if (dictateState === "idle") startRecording();
+                        else if (dictateState === "recording") stopRecording();
+                      }}
+                      disabled={dictateState === "processing"}
+                      aria-label={dictateState === "recording" ? "Stop recording" : "Start recording"}
+                    >
+                      {dictateState === "recording" ? (
+                        <div className="waveform" aria-hidden="true">
+                          {waveLevels.map((h, i) => (
+                            <div key={i} className="wave-bar" style={{ height: `${Math.max(5, Math.min(28, h))}px` }} />
+                          ))}
+                        </div>
+                      ) : dictateState === "processing" ? (
+                        <div className="kb-dots" aria-hidden="true">
+                          <span className="kb-dot" />
+                          <span className="kb-dot" />
+                          <span className="kb-dot" />
+                        </div>
+                      ) : (
+                        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.0" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                          <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                          <line x1="12" x2="12" y1="19" y2="22" />
+                        </svg>
+                      )}
+                    </button>
+                  </div>
 
                   <div
                     className={`status-label${
@@ -2197,7 +2235,7 @@ export default function App() {
                         ? `Listening · ${Math.max(0, MOBILE_MAX_RECORD_SECONDS - recordSeconds)}s left`
                         : `Listening · ${recordSeconds}s`
                       : dictateState === "processing"
-                        ? "Transcribing & verifying…"
+                        ? "Cleaning up…"
                         : session
                           ? "Tap to dictate"
                           : "Tap to sign in & dictate"}
@@ -3099,24 +3137,7 @@ export default function App() {
                       try { localStorage.setItem(TRANSLATE_LANGUAGE_KEY, e.target.value); } catch {}
                     }}
                   >
-                    {[
-                      "Spanish (Spain)",
-                      "Spanish (Latin America)",
-                      "French",
-                      "German",
-                      "Italian",
-                      "Portuguese (Brazil)",
-                      "Portuguese (Portugal)",
-                      "Dutch",
-                      "Polish",
-                      "Japanese",
-                      "Korean",
-                      "Mandarin (Simplified)",
-                      "Mandarin (Traditional, Taiwan)",
-                      "Cantonese (Traditional, Hong Kong)",
-                      "Arabic",
-                      "Hindi",
-                    ].map((lang) => (
+                    {TRANSLATE_LANGUAGES.map((lang) => (
                       <option key={lang} value={lang}>{lang}</option>
                     ))}
                   </select>
@@ -3139,7 +3160,7 @@ export default function App() {
                 ))}
               </div>
               <div className="card-sub" style={{ fontSize: 11.5, marginTop: 2 }}>
-                Tags translated and rewritten items in History, matching Windows.
+                Tags translated and rewritten entries in History automatically.
               </div>
             </div>
 
@@ -3212,13 +3233,13 @@ export default function App() {
                           />
                         </svg>
                       </button>
-                      <div className="card-sub" style={{ fontSize: 11.5 }}>
-                        {isPro
-                          ? activeMeta.description
-                          : previewedProTheme
-                            ? `Previewing ${SOUND_THEMES.find((t) => t.id === previewedProTheme)?.label} — Velvet Low stays active on Free`
+                      {!isPro && (
+                        <div className="card-sub" style={{ fontSize: 11.5 }}>
+                          {previewedProTheme
+                            ? `Previewing ${SOUND_THEMES.find((t) => t.id === previewedProTheme)?.label}: Velvet Low stays active on Free`
                             : "Velvet Low is included free. Pro unlocks 5 additional themes."}
-                      </div>
+                        </div>
+                      )}
                       {soundsEnabled && soundMenuOpen && (
                         <div className="sound-theme-menu" role="listbox">
                           {SOUND_THEMES.map((t) => {
@@ -3299,23 +3320,6 @@ export default function App() {
                   ? "Dictate directly inside Messages, Notes, Safari or any app with zero app switching and built-in ABC keys."
                   : "Dictate into WhatsApp, Gmail, or any app\u2014with a built-in ABC keyboard so you never have to switch back to Gboard."}
               </div>
-              <div className="card-sub" style={{ marginTop: 6 }}>Keyboard haptics</div>
-              <div className="segmented">
-                {([true, false] as const).map((opt) => (
-                  <button
-                    key={String(opt)}
-                    type="button"
-                    className={`seg-btn ${kbHapticsEnabled === opt ? "active" : ""}`}
-                    onClick={() => {
-                      setKbHapticsEnabled(opt);
-                      try { localStorage.setItem("verbatim-mobile-kb-haptics", String(opt)); } catch {}
-                      syncKeyboardPrefs(manualTerms, document.documentElement.getAttribute("data-theme") === "dark", deviceLabel);
-                    }}
-                  >
-                    {opt ? "On" : "Off"}
-                  </button>
-                ))}
-              </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 <button
                   type="button"
@@ -3343,6 +3347,24 @@ export default function App() {
                     "2. Switch"
                   )}
                 </button>
+              </div>
+              <div style={{ height: 1, background: "var(--border)", margin: "4px 0" }} />
+              <div className="card-sub">Keyboard haptics</div>
+              <div className="segmented">
+                {([true, false] as const).map((opt) => (
+                  <button
+                    key={String(opt)}
+                    type="button"
+                    className={`seg-btn ${kbHapticsEnabled === opt ? "active" : ""}`}
+                    onClick={() => {
+                      setKbHapticsEnabled(opt);
+                      try { localStorage.setItem("verbatim-mobile-kb-haptics", String(opt)); } catch {}
+                      syncKeyboardPrefs(manualTerms, document.documentElement.getAttribute("data-theme") === "dark", deviceLabel);
+                    }}
+                  >
+                    {opt ? "On" : "Off"}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -4024,24 +4046,7 @@ export default function App() {
                         try { localStorage.setItem(TRANSLATE_LANGUAGE_KEY, e.target.value); } catch {}
                       }}
                     >
-                      {[
-                        "Spanish (Spain)",
-                        "Spanish (Latin America)",
-                        "French",
-                        "German",
-                        "Italian",
-                        "Portuguese (Brazil)",
-                        "Portuguese (Portugal)",
-                        "Dutch",
-                        "Polish",
-                        "Japanese",
-                        "Korean",
-                        "Mandarin (Simplified)",
-                        "Mandarin (Traditional, Taiwan)",
-                        "Cantonese (Traditional, Hong Kong)",
-                        "Arabic",
-                        "Hindi",
-                      ].map((lang) => (
+                      {TRANSLATE_LANGUAGES.map((lang) => (
                         <option key={lang} value={lang}>{lang}</option>
                       ))}
                     </select>
@@ -4050,7 +4055,7 @@ export default function App() {
                   <div className="row-between">
                     <div>
                       <div className="card-title" style={{ fontSize: 13.5 }}>Rewrite mode (optional)</div>
-                      <div className="card-sub">Tag rewritten entries in History, matching Windows</div>
+                      <div className="card-sub">Edit highlighted text with your voice</div>
                     </div>
                     <button
                       type="button"

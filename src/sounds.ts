@@ -145,8 +145,9 @@ export function getEffectiveSoundTheme(overrideTheme?: SoundThemeId): SoundTheme
 function ensurePlaybackSession() {
   try {
     const nav = navigator as Navigator & { audioSession?: { type: string } };
-    if (nav.audioSession && nav.audioSession.type !== "playback") {
-      nav.audioSession.type = "playback";
+    // Use play-and-record (never output-only "playback") so iOS WebKit mic capture stays compatible after playing chimes.
+    if (nav.audioSession && nav.audioSession.type !== "play-and-record") {
+      nav.audioSession.type = "play-and-record";
     }
   } catch {
     // ignore on platforms without AudioSession API
