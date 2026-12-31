@@ -23,6 +23,8 @@ private enum SharedConfig {
     static let keyWakeRequested = "wake_requested"
     static let keyReturnAppName = "return_app_name"
     static let keyReturnAppURL = "return_app_url"
+    static let keyTranslateActive = "kb_translate_active"
+    static let keyTranslateLanguage = "kb_translate_language"
 
     static let notifyStart = "app.tryverbatim.mobile.dictate.start" as CFString
     static let notifyStop = "app.tryverbatim.mobile.dictate.stop" as CFString
@@ -179,6 +181,7 @@ final class KeyboardViewController: UIInputViewController {
     // Voice UI
     private let headerMark = VerbatimMarkView()
     private let headerLabel = UILabel()
+    private let translatePill = UIButton(type: .system)
     private let cancelPill = UIButton(type: .system)
     private let micOuter = UIView()
     private let pulseRing = UIView()
@@ -362,6 +365,14 @@ final class KeyboardViewController: UIInputViewController {
         cancelPill.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
         cancelPill.translatesAutoresizingMaskIntoConstraints = false
 
+        translatePill.setTitle("EN", for: .normal)
+        translatePill.titleLabel?.font = pjsFont(size: 11.5, weight: "SemiBold")
+        translatePill.layer.cornerRadius = 12
+        translatePill.layer.borderWidth = 0.75
+        translatePill.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        translatePill.addTarget(self, action: #selector(translatePillTapped), for: .touchUpInside)
+        translatePill.translatesAutoresizingMaskIntoConstraints = false
+
         let brandStack = UIStackView(arrangedSubviews: [headerMark, headerLabel])
         brandStack.axis = .horizontal
         brandStack.spacing = 6
@@ -369,6 +380,7 @@ final class KeyboardViewController: UIInputViewController {
         brandStack.translatesAutoresizingMaskIntoConstraints = false
 
         header.addSubview(brandStack)
+        header.addSubview(translatePill)
         header.addSubview(cancelPill)
 
         // Mic button & pulse ring
@@ -446,6 +458,9 @@ final class KeyboardViewController: UIInputViewController {
 
             cancelPill.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             cancelPill.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            translatePill.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            translatePill.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             // Center hero stage visually between header bottom (40pt) and bottomBar top (220pt -> midpoint 130pt)
             micOuter.centerXAnchor.constraint(equalTo: voiceContainer.centerXAnchor),
@@ -703,7 +718,10 @@ final class KeyboardViewController: UIInputViewController {
         let signedIn = !token.isEmpty
 
         actionPill.isHidden = signedIn
-        cancelPill.isHidden = !(captureState == .starting || captureState == .listening || captureState == .transcribing)
+        let isBusy = captureState == .starting || captureState == .listening || captureState == .transcribing
+        cancelPill.isHidden = !isBusy
+        translatePill.isHidden = isBusy || !signedIn
+        updateTranslatePillAppearance()
 
         switch captureState {
         case .starting:
@@ -911,6 +929,12 @@ final class KeyboardViewController: UIInputViewController {
         append("\r\n--\(boundary)\r\n")
         append("Content-Disposition: form-data; name=\"manual_terms\"\r\n\r\n")
         append(manualTerms)
+        let activeTranslateLang = activeTranslateLanguage()
+        if let activeTranslateLang = activeTranslateLang {
+            append("\r\n--\(boundary)\r\n")
+            append("Content-Disposition: form-data; name=\"translate_to\"\r\n\r\n")
+            append(activeTranslateLang)
+        }
         append("\r\n--\(boundary)--\r\n")
         req.httpBody = body
 
@@ -953,8 +977,11 @@ final class KeyboardViewController: UIInputViewController {
                     self.textDocumentProxy.insertText(addSpace ? text + " " : text)
                     let durationSec = max(1.0, Double(data.count) / 32000.0)
                     let verifiedTerms = (json["verified_terms"] as? [String]) ?? []
+                    let rawText = (json["raw_text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                     self.syncKeyboardDictationToCloud(
                         text: text,
+                        rawText: rawText,
+                        translatedTo: activeTranslateLang,
                         verifiedTerms: verifiedTerms,
                         durationSec: durationSec,
                         token: token,
@@ -967,7 +994,58 @@ final class KeyboardViewController: UIInputViewController {
         uploadTask?.resume()
     }
 
-    private func syncKeyboardDictationToCloud(text: String, verifiedTerms: [String], durationSec: Double, token: String, deviceId: String) {
+    private static let translateOptions: [(code: String, lang: String)] = [
+        ("EN", ""),
+        ("ES", "Spanish (Spain)"),
+        ("FR", "French"),
+        ("DE", "German"),
+        ("JA", "Japanese"),
+        ("ZH", "Mandarin (Simplified)"),
+    ]
+
+    private func activeTranslateLanguage() -> String? {
+        guard let raw = shared?.string(forKey: SharedConfig.keyTranslateLanguage), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private func updateTranslatePillAppearance() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let activeLang = activeTranslateLanguage()
+        let code = Self.translateOptions.first(where: { $0.lang == (activeLang ?? "") })?.code ?? "EN"
+        translatePill.setTitle(code == "EN" ? "EN" : "EN \u{2192} \(code)", for: .normal)
+        if code == "EN" {
+            let fg = dark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1)
+            translatePill.setTitleColor(fg, for: .normal)
+            translatePill.backgroundColor = dark ? UIColor(white: 0.2, alpha: 0.65) : UIColor(white: 0.92, alpha: 0.9)
+            translatePill.layer.borderColor = (dark ? UIColor(white: 0.35, alpha: 0.5) : UIColor(white: 0.78, alpha: 0.8)).cgColor
+        } else {
+            let blue = dark ? UIColor(red: 0.58, green: 0.77, blue: 0.99, alpha: 1) : UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1)
+            translatePill.setTitleColor(blue, for: .normal)
+            translatePill.backgroundColor = blue.withAlphaComponent(dark ? 0.18 : 0.12)
+            translatePill.layer.borderColor = blue.withAlphaComponent(0.35).cgColor
+        }
+    }
+
+    @objc private func translatePillTapped() {
+        keyHaptic.impactOccurred()
+        animateTap(translatePill, scale: 0.92)
+        let current = activeTranslateLanguage() ?? ""
+        let idx = Self.translateOptions.firstIndex(where: { $0.lang == current }) ?? 0
+        let next = Self.translateOptions[(idx + 1) % Self.translateOptions.count]
+        if next.lang.isEmpty {
+            shared?.removeObject(forKey: SharedConfig.keyTranslateLanguage)
+            shared?.set(false, forKey: SharedConfig.keyTranslateActive)
+        } else {
+            shared?.set(next.lang, forKey: SharedConfig.keyTranslateLanguage)
+            shared?.set(true, forKey: SharedConfig.keyTranslateActive)
+        }
+        shared?.synchronize()
+        updateTranslatePillAppearance()
+    }
+
+    private func syncKeyboardDictationToCloud(text: String, rawText: String?, translatedTo: String?, verifiedTerms: [String], durationSec: Double, token: String, deviceId: String) {
         let words = text.split { $0.isWhitespace || $0.isNewline }.count
         guard words > 0 else { return }
         let df = DateFormatter()
@@ -1004,7 +1082,7 @@ final class KeyboardViewController: UIInputViewController {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue(deviceId, forHTTPHeaderField: "X-Verbatim-Device-Id")
-            let entry: [String: Any] = [
+            var entry: [String: Any] = [
                 "id": "ios-\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6))",
                 "text": text,
                 "verified_terms": verifiedTerms,
@@ -1012,8 +1090,15 @@ final class KeyboardViewController: UIInputViewController {
                 "device_id": deviceId,
                 "device_name": safeName,
                 "device_type": "Phone",
+                "source": "dictation",
                 "created_at": createdAt,
             ]
+            if let translatedTo = translatedTo, !translatedTo.isEmpty {
+                entry["translated_to"] = translatedTo
+            }
+            if let rawText = rawText, !rawText.isEmpty {
+                entry["raw_text"] = rawText
+            }
             let payload: [String: Any] = [
                 "action": "upsert",
                 "entries": [entry],

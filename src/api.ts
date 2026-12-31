@@ -101,6 +101,11 @@ export interface SyncSnapshot {
     device_id?: string | null;
     device_name?: string | null;
     device_type?: string | null;
+    source?: string | null;
+    file_name?: string | null;
+    translated_to?: string | null;
+    rewrite_instruction?: string | null;
+    raw_text?: string | null;
     has_audio?: boolean;
     audio_expires_at?: string | null;
     created_at: string;
@@ -622,6 +627,11 @@ export async function upsertCloudHistory(
     device_id: e.deviceId || getDeviceId(),
     device_name: e.deviceName || (window.VerbatimAndroid ? "Android" : "iPhone"),
     device_type: e.deviceType || "Phone",
+    source: e.source || "dictation",
+    file_name: e.fileName || null,
+    translated_to: e.translatedTo || null,
+    rewrite_instruction: e.rewriteInstruction || null,
+    raw_text: e.rawText || null,
     created_at: new Date(e.createdAt).toISOString(),
   }));
   const res = await apiJsonRequest("POST", "/sync/history", {

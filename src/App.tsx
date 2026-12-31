@@ -568,6 +568,7 @@ export default function App() {
           return {
             id: r.id,
             text: r.text,
+            rawText: r.raw_text || undefined,
             verifiedTerms: Array.isArray(r.verified_terms) ? r.verified_terms : [],
             words,
             durationSec,
@@ -575,6 +576,10 @@ export default function App() {
             deviceId: r.device_id || undefined,
             deviceName: r.device_name || undefined,
             deviceType: r.device_type || undefined,
+            source: r.source === "file" ? "file" : undefined,
+            fileName: r.file_name || undefined,
+            translatedTo: r.translated_to || undefined,
+            rewriteInstruction: r.rewrite_instruction || undefined,
             hasAudio: Boolean(r.has_audio),
             audioExpiresAt: r.audio_expires_at || null,
             createdAt,
@@ -3830,8 +3835,79 @@ export default function App() {
                 </div>
                 <h1 className="sheet-title">You&apos;re all set</h1>
                 <p className="sheet-sub">
-                  Switch to the Verbatim keyboard or tap the mic button anytime to dictate, copy clean text, and track your speed and verified spellings.
+                  {isIOSDevice
+                    ? "Switch to the Verbatim keyboard in any app to dictate with zero app switching, web-verified spellings and smart cleanup."
+                    : "Switch to the Verbatim keyboard or tap the mic button anytime to dictate, copy clean text, and track your speed and verified spellings."}
                 </p>
+                <div className="card" style={{ width: "100%", textAlign: "left", marginTop: 10, gap: 10 }}>
+                  <div className="row-between">
+                    <div>
+                      <div className="card-title" style={{ fontSize: 13.5 }}>Translate mode (optional)</div>
+                      <div className="card-sub">Speak English and paste in another language</div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`btn small${translateEnabled ? " primary" : ""}`}
+                      onClick={() => {
+                        const next = !translateEnabled;
+                        setTranslateEnabled(next);
+                        try { localStorage.setItem(TRANSLATE_ENABLED_KEY, next ? "1" : "0"); } catch {}
+                      }}
+                    >
+                      {translateEnabled ? "On" : "Off"}
+                    </button>
+                  </div>
+                  {translateEnabled && (
+                    <select
+                      className="input"
+                      style={{ height: 40, fontSize: 13 }}
+                      value={translateLanguage}
+                      onChange={(e) => {
+                        setTranslateLanguage(e.target.value);
+                        try { localStorage.setItem(TRANSLATE_LANGUAGE_KEY, e.target.value); } catch {}
+                      }}
+                    >
+                      {[
+                        "Spanish (Spain)",
+                        "Spanish (Latin America)",
+                        "French",
+                        "German",
+                        "Italian",
+                        "Portuguese (Brazil)",
+                        "Portuguese (Portugal)",
+                        "Dutch",
+                        "Polish",
+                        "Japanese",
+                        "Korean",
+                        "Mandarin (Simplified)",
+                        "Mandarin (Traditional, Taiwan)",
+                        "Cantonese (Traditional, Hong Kong)",
+                        "Arabic",
+                        "Hindi",
+                      ].map((lang) => (
+                        <option key={lang} value={lang}>{lang}</option>
+                      ))}
+                    </select>
+                  )}
+                  <div style={{ height: 1, background: "var(--border)" }} />
+                  <div className="row-between">
+                    <div>
+                      <div className="card-title" style={{ fontSize: 13.5 }}>Rewrite mode (optional)</div>
+                      <div className="card-sub">Tag rewritten entries in History, matching Windows</div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`btn small${rewriteEnabled ? " primary" : ""}`}
+                      onClick={() => {
+                        const next = !rewriteEnabled;
+                        setRewriteEnabled(next);
+                        try { localStorage.setItem(REWRITE_ENABLED_KEY, next ? "1" : "0"); } catch {}
+                      }}
+                    >
+                      {rewriteEnabled ? "On" : "Off"}
+                    </button>
+                  </div>
+                </div>
               </>
             )}
           </div>
