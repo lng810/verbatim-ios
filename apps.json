@@ -14,13 +14,20 @@
       "localizedDescription": "Verbatim iOS test build (unsigned IPA) built automatically via GitHub Actions.",
       "iconURL": "https://raw.githubusercontent.com/lng810/verbatim-ios/main/src-tauri/icons/128x128@2x.png",
       "tintColor": "18181B",
-      "version": "0.1.15-build.19",
+      "version": "0.1.15-build.20",
       "versionDate": "2026-12-31",
-      "versionDescription": "From lng810/verbatim-ios release v0.1.15-build.19.",
-      "downloadURL": "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.19/Verbatim.ipa",
-      "size": 2184145,
+      "versionDescription": "From lng810/verbatim-ios release v0.1.15-build.20.",
+      "downloadURL": "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.20/Verbatim.ipa",
+      "size": 2184878,
       "minOSVersion": "15.0",
       "versions": [
+        {
+          "version": "0.1.15-build.20",
+          "date": "2026-12-31",
+          "localizedDescription": "From lng810/verbatim-ios release v0.1.15-build.20.",
+          "downloadURL": "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.20/Verbatim.ipa",
+          "size": 2184878
+        },
         {
           "version": "0.1.15-build.19",
           "date": "2026-12-31",
@@ -48,13 +55,6 @@
           "localizedDescription": "Verbatim iOS build 0.1.15-build.16 (zero app-switching keyboard, Windows parity, cross-device History badges, on-keyboard Translate pill).",
           "downloadURL": "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.16/Verbatim.ipa",
           "size": 2159126
-        },
-        {
-          "version": "0.1.15-build.15",
-          "date": "2026-12-31",
-          "localizedDescription": "From lng810/verbatim-ios release v0.1.15-build.15.",
-          "downloadURL": "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.15/Verbatim.ipa",
-          "size": 2154032
         }
       ]
     }
