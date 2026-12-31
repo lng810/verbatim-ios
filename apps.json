@@ -14,13 +14,20 @@
       "localizedDescription": "Verbatim iOS test build (unsigned IPA) built automatically via GitHub Actions.",
       "iconURL": "https://raw.githubusercontent.com/lng810/verbatim-ios/main/src-tauri/icons/128x128@2x.png",
       "tintColor": "18181B",
-      "version": "0.1.15-build.14",
+      "version": "0.1.15-build.15",
       "versionDate": "2026-12-31",
-      "versionDescription": "From lng810/verbatim-ios release v0.1.15-build.14.",
-      "downloadURL": "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.14/Verbatim.ipa",
-      "size": 2149500,
+      "versionDescription": "From lng810/verbatim-ios release v0.1.15-build.15.",
+      "downloadURL": "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.15/Verbatim.ipa",
+      "size": 2154032,
       "minOSVersion": "15.0",
       "versions": [
+        {
+          "version": "0.1.15-build.15",
+          "date": "2026-12-31",
+          "localizedDescription": "From lng810/verbatim-ios release v0.1.15-build.15.",
+          "downloadURL": "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.15/Verbatim.ipa",
+          "size": 2154032
+        },
         {
           "version": "0.1.15-build.14",
           "date": "2026-12-31",
@@ -48,13 +55,6 @@
           "localizedDescription": "From lng810/verbatim-ios release v0.1.15-build.11.",
           "downloadURL": "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.11/Verbatim.ipa",
           "size": 2116612
-        },
-        {
-          "version": "0.1.15-build.9",
-          "date": "2026-12-29",
-          "localizedDescription": "From lng810/verbatim-ios release v0.1.15-build.9.",
-          "downloadURL": "https://github.com/lng810/verbatim-ios/releases/download/v0.1.15-build.9/Verbatim.ipa",
-          "size": 2103456
         }
       ]
     }
