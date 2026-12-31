@@ -20,6 +20,8 @@
 	<string>0.1.15</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Verbatim needs microphone access to transcribe your voice directly from the keyboard.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>plus_jakarta_sans_regular.ttf</string>

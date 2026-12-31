@@ -4,8 +4,13 @@ import UIKit
 
 private enum SharedConfig {
     static let appGroup = "group.5c5429a7b5380beb.1"
+    static let workerURL = "https://spokenly-gemini-search.nglucas810.workers.dev/v1/dictate"
+    static let statsURL = "https://spokenly-gemini-search.nglucas810.workers.dev/v1/sync/stats"
+    static let historyURL = "https://spokenly-gemini-search.nglucas810.workers.dev/v1/sync/history"
 
     static let keyToken = "session_token"
+    static let keyDeviceId = "device_id"
+    static let keyManualTerms = "manual_terms_json"
     static let keyIsDark = "is_dark"
     static let keyTrailingSpace = "trailing_space_enabled"
     static let keyMicWarm = "mic_session_warm"
@@ -185,9 +190,20 @@ final class KeyboardViewController: UIInputViewController {
     private let bottomBar = UIStackView()
 
     private let shared = UserDefaults(suiteName: SharedConfig.appGroup)
-    private var lastHandledResult = ""
     private let keyHaptic = UIImpactFeedbackGenerator(style: .light)
     private let micHaptic = UIImpactFeedbackGenerator(style: .medium)
+
+    // In-keyboard capture (zero app switching via hidden WKWebView)
+    private enum CaptureState { case idle, starting, listening, transcribing }
+    private var captureState: CaptureState = .idle
+    private var captureStartedAt: TimeInterval = 0
+    private var captureLevel: CGFloat = 0
+    private var captureError: String?
+    private var pendingStart = false
+    private var pcmBuffer = Data()
+    private var userRequestedStop = false
+    private var uploadTask: URLSessionDataTask?
+    private let webCapture = WebAudioCapture()
 
     private var isDark: Bool {
         if let val = shared?.object(forKey: SharedConfig.keyIsDark) as? Bool {
@@ -199,10 +215,11 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupLayout()
-        registerDarwinObserver()
+        configureWebCapture()
+        webCapture.attach(to: view)
         applyTheme()
         refreshVoiceState()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             self?.refreshVoiceState()
         }
     }
@@ -212,12 +229,19 @@ final class KeyboardViewController: UIInputViewController {
         pollTimer?.invalidate()
         pollTimer = nil
         stopBackspaceRepeat()
+        pendingStart = false
+        if captureState == .starting || captureState == .listening {
+            userRequestedStop = false
+            webCapture.stop()
+            pcmBuffer.removeAll(keepingCapacity: false)
+            captureState = .idle
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         if pollTimer == nil {
-            pollTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+            pollTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
                 self?.refreshVoiceState()
             }
         }
@@ -228,28 +252,58 @@ final class KeyboardViewController: UIInputViewController {
     deinit {
         pollTimer?.invalidate()
         stopBackspaceRepeat()
-        CFNotificationCenterRemoveEveryObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            Unmanaged.passUnretained(self).toOpaque()
-        )
+        uploadTask?.cancel()
+        webCapture.tearDown()
     }
 
-    private func registerDarwinObserver() {
-        let observer = Unmanaged.passUnretained(self).toOpaque()
-        CFNotificationCenterAddObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            observer,
-            { _, observer, _, _, _ in
-                guard let observer = observer else { return }
-                let vc = Unmanaged<KeyboardViewController>.fromOpaque(observer).takeUnretainedValue()
-                DispatchQueue.main.async {
-                    vc.refreshVoiceState()
+    private func configureWebCapture() {
+        webCapture.onReady = { [weak self] in
+            guard let self = self else { return }
+            if self.pendingStart && self.captureState == .starting {
+                self.pendingStart = false
+                self.beginWebCapture()
+            }
+            self.refreshVoiceState()
+        }
+        webCapture.onStarted = { [weak self] in
+            guard let self = self else { return }
+            guard self.captureState == .starting || self.captureState == .listening else { return }
+            self.captureState = .listening
+            self.captureStartedAt = Date().timeIntervalSince1970
+            self.captureError = nil
+            self.refreshVoiceState()
+        }
+        webCapture.onAudio = { [weak self] chunk, rms in
+            guard let self = self else { return }
+            guard self.captureState == .listening else { return }
+            self.pcmBuffer.append(chunk)
+            // Scale RMS gently so normal speech drives the 5-bar waveform cleanly.
+            let boosted = min(1.0, max(0.0, CGFloat(rms) * 6.5))
+            self.captureLevel = self.captureLevel * 0.45 + boosted * 0.55
+            self.waveformView.update(level: self.captureLevel, listening: true)
+            let elapsed = Date().timeIntervalSince1970 - self.captureStartedAt
+            if elapsed >= Double(SharedConfig.maxDurationSec) {
+                self.stopAndTranscribeInKeyboard()
+            }
+        }
+        webCapture.onEnded = { [weak self] reason in
+            guard let self = self else { return }
+            if self.userRequestedStop {
+                self.userRequestedStop = false
+                return
+            }
+            if self.captureState == .starting || self.captureState == .listening {
+                self.pcmBuffer.removeAll(keepingCapacity: false)
+                self.captureState = .idle
+                self.pendingStart = false
+                if reason.contains("NotAllowedError") || reason.contains("Permission") || reason.contains("not allowed") {
+                    self.captureError = "Allow mic in Verbatim app first"
+                } else if reason != "stopped" {
+                    self.captureError = "Mic stopped: \(String(reason.prefix(42)))"
                 }
-            },
-            SharedConfig.notifyUpdated,
-            nil,
-            .deliverImmediately
-        )
+                self.refreshVoiceState()
+            }
+        }
     }
 
     // MARK: - Layout
@@ -604,46 +658,26 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - Voice State Sync
 
-    private func isMicWarm() -> Bool {
-        guard let shared = shared else { return false }
-        let warm = shared.bool(forKey: SharedConfig.keyMicWarm)
-        let hb = shared.double(forKey: SharedConfig.keyHeartbeat)
-        return warm && (Date().timeIntervalSince1970 - hb) < 3.5
-    }
-
     private func refreshVoiceState() {
-        guard let shared = shared else { return }
-
-        // Deliver completed transcription immediately
-        if let result = shared.string(forKey: SharedConfig.keyResult), !result.isEmpty, result != lastHandledResult {
-            lastHandledResult = result
-            let addSpace = shared.bool(forKey: SharedConfig.keyTrailingSpace)
-            textDocumentProxy.insertText(addSpace ? result + " " : result)
-            shared.removeObject(forKey: SharedConfig.keyResult)
-            shared.set("idle", forKey: SharedConfig.keyState)
-            shared.synchronize()
-        }
-
-        let token = (shared.string(forKey: SharedConfig.keyToken) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = (shared?.string(forKey: SharedConfig.keyToken) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let signedIn = !token.isEmpty
-        var state = shared.string(forKey: SharedConfig.keyState) ?? "idle"
-        if (state == "listening" || state == "transcribing") && !isMicWarm() {
-            state = "idle"
-            shared.set("idle", forKey: SharedConfig.keyState)
-            shared.set(false, forKey: SharedConfig.keyMicWarm)
-            shared.synchronize()
-        }
 
         actionPill.isHidden = signedIn
-        cancelPill.isHidden = state != "listening"
+        cancelPill.isHidden = !(captureState == .starting || captureState == .listening || captureState == .transcribing)
 
-        if state == "listening" {
+        switch captureState {
+        case .starting:
+            micIconView.isHidden = false
+            micIconView.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .semibold))
+            waveformView.isHidden = true
+            statusLabel.text = "Starting mic\u{2026}"
+            statusLabel.textColor = isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1)
+            animatePulse(active: true)
+        case .listening:
             micIconView.isHidden = true
             waveformView.isHidden = false
-            let lvl = CGFloat(shared.float(forKey: SharedConfig.keyLevel))
-            waveformView.update(level: lvl, listening: true)
-            let started = shared.double(forKey: SharedConfig.keyStartedAt)
-            let elapsed = max(0, Int(Date().timeIntervalSince1970 - started))
+            waveformView.update(level: captureLevel, listening: true)
+            let elapsed = max(0, Int(Date().timeIntervalSince1970 - captureStartedAt))
             let remaining = max(0, SharedConfig.maxDurationSec - elapsed)
             if remaining <= 60 {
                 statusLabel.text = "Listening \u{00B7} \(remaining)s left"
@@ -653,28 +687,25 @@ final class KeyboardViewController: UIInputViewController {
                 statusLabel.textColor = isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1)
             }
             animatePulse(active: true)
-        } else if state == "transcribing" {
+        case .transcribing:
             micIconView.isHidden = false
             micIconView.image = UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28, weight: .semibold))
             waveformView.isHidden = true
             statusLabel.text = "Transcribing\u{2026}"
             statusLabel.textColor = isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1)
             animatePulse(active: false)
-        } else {
+        case .idle:
             micIconView.isHidden = false
             micIconView.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .semibold))
             waveformView.isHidden = true
-            if let err = shared.string(forKey: SharedConfig.keyError), !err.isEmpty {
+            if let err = captureError, !err.isEmpty {
                 statusLabel.text = err
                 statusLabel.textColor = .systemRed
             } else if !signedIn {
                 statusLabel.text = "Sign in to dictate"
                 statusLabel.textColor = isDark ? UIColor(white: 0.65, alpha: 1) : UIColor(white: 0.42, alpha: 1)
-            } else if isMicWarm() {
-                statusLabel.text = "Tap to dictate"
-                statusLabel.textColor = isDark ? UIColor(white: 0.65, alpha: 1) : UIColor(white: 0.42, alpha: 1)
             } else {
-                statusLabel.text = "Tap to start mic session"
+                statusLabel.text = "Tap to dictate"
                 statusLabel.textColor = isDark ? UIColor(white: 0.65, alpha: 1) : UIColor(white: 0.42, alpha: 1)
             }
             animatePulse(active: false)
@@ -706,78 +737,268 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - Actions
 
     @objc private func micTapped() {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        guard let shared = shared else { return }
+        micHaptic.impactOccurred()
+        guard let shared = shared else {
+            captureError = "Enable Full Access in Settings"
+            refreshVoiceState()
+            return
+        }
         let token = (shared.string(forKey: SharedConfig.keyToken) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if token.isEmpty {
             openHostApp("verbatim://signin")
             return
         }
-        shared.removeObject(forKey: SharedConfig.keyError)
-        let state = shared.string(forKey: SharedConfig.keyState) ?? "idle"
-        if state == "listening" {
-            shared.set("transcribing", forKey: SharedConfig.keyState)
-            shared.synchronize()
-            postDarwin(SharedConfig.notifyStop)
-        } else if state == "transcribing" {
+        captureError = nil
+        switch captureState {
+        case .listening:
+            stopAndTranscribeInKeyboard()
+        case .starting, .transcribing:
             return
-        } else if isMicWarm() {
-            // Stay right inside the current app — no redirect!
-            shared.set("listening", forKey: SharedConfig.keyState)
-            shared.set(Date().timeIntervalSince1970, forKey: SharedConfig.keyStartedAt)
-            shared.synchronize()
-            postDarwin(SharedConfig.notifyStart)
-        } else {
-            // First tap only: wake up the main app's background mic session once
-            saveHostReturnTarget(shared)
-            shared.set(true, forKey: SharedConfig.keyWakeRequested)
-            shared.synchronize()
-            openHostApp("verbatim://dictate/start")
+        case .idle:
+            pcmBuffer.removeAll(keepingCapacity: true)
+            captureLevel = 0
+            captureState = .starting
+            if webCapture.isReady {
+                pendingStart = false
+                beginWebCapture()
+            } else {
+                pendingStart = true
+            }
+            refreshVoiceState()
         }
-        refreshVoiceState()
     }
 
-    private func saveHostReturnTarget(_ shared: UserDefaults) {
-        let hostBundleId = (parent?.value(forKey: "_hostBundleID") as? String)
-            ?? (value(forKey: "_hostBundleID") as? String)
-            ?? ""
-        let knownApps: [String: (String, String)] = [
-            "com.apple.MobileSMS": ("Messages", "sms://"),
-            "com.apple.mobilenotes": ("Notes", "mobilenotes://"),
-            "com.apple.mobilemail": ("Mail", "message://"),
-            "com.apple.mobilesafari": ("Safari", "x-web-search://"),
-            "com.apple.reminders": ("Reminders", "x-apple-reminderkit://"),
-            "net.whatsapp.WhatsApp": ("WhatsApp", "whatsapp://"),
-            "com.burbn.instagram": ("Instagram", "instagram://"),
-            "com.atebits.Tweetie2": ("X", "twitter://"),
-            "com.tinyspeck.chatlyio": ("Slack", "slack://"),
-            "com.hammerandchisel.discord": ("Discord", "discord://"),
-            "ph.telegra.Telegraph": ("Telegram", "tg://"),
-            "com.google.Gmail": ("Gmail", "googlegmail://"),
-            "com.google.ios.youtube": ("YouTube", "youtube://"),
-            "com.openai.chat": ("ChatGPT", "chatgpt://"),
-            "com.anthropic.claude": ("Claude", "claude://"),
-            "com.reddit.Reddit": ("Reddit", "reddit://"),
-            "com.facebook.Messenger": ("Messenger", "fb-messenger://"),
-            "com.microsoft.Office.Outlook": ("Outlook", "ms-outlook://"),
-            "com.notion.id": ("Notion", "notion://"),
-            "md.obsidian": ("Obsidian", "obsidian://"),
-            "com.google.GoogleMobile": ("Google", "google://"),
-        ]
-        if let entry = knownApps[hostBundleId] {
-            shared.set(entry.0, forKey: SharedConfig.keyReturnAppName)
-            shared.set(entry.1, forKey: SharedConfig.keyReturnAppURL)
-        } else {
-            shared.removeObject(forKey: SharedConfig.keyReturnAppName)
-            shared.removeObject(forKey: SharedConfig.keyReturnAppURL)
+    private func beginWebCapture() {
+        userRequestedStop = false
+        captureStartedAt = Date().timeIntervalSince1970
+        webCapture.start()
+    }
+
+    private func stopAndTranscribeInKeyboard() {
+        userRequestedStop = true
+        webCapture.stop()
+        let pcm = pcmBuffer
+        pcmBuffer.removeAll(keepingCapacity: false)
+        captureLevel = 0
+
+        // Require at least ~0.15s of 16 kHz mono Int16 PCM (4,800 bytes)
+        guard pcm.count >= 4800 else {
+            captureState = .idle
+            captureError = "Too short, try speaking longer"
+            refreshVoiceState()
+            return
+        }
+        guard let shared = shared else {
+            captureState = .idle
+            captureError = "Enable Full Access in Settings"
+            refreshVoiceState()
+            return
+        }
+        let token = (shared.string(forKey: SharedConfig.keyToken) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if token.isEmpty {
+            captureState = .idle
+            captureError = "Sign in to dictate"
+            refreshVoiceState()
+            return
+        }
+        let deviceId = (shared.string(forKey: SharedConfig.keyDeviceId) ?? "ios-keyboard").trimmingCharacters(in: .whitespacesAndNewlines)
+        let manualTerms = shared.string(forKey: SharedConfig.keyManualTerms) ?? "[]"
+        let wav = makeWavData(from: pcm)
+
+        captureState = .transcribing
+        refreshVoiceState()
+        uploadAudio(data: wav, token: token, deviceId: deviceId.isEmpty ? "ios-keyboard" : deviceId, manualTerms: manualTerms)
+    }
+
+    private func makeWavData(from pcm: Data) -> Data {
+        let sampleRate: UInt32 = 16000
+        let channels: UInt16 = 1
+        let bitsPerSample: UInt16 = 16
+        let byteRate: UInt32 = sampleRate * UInt32(channels) * UInt32(bitsPerSample / 8)
+        let blockAlign: UInt16 = channels * (bitsPerSample / 8)
+        let dataSize = UInt32(pcm.count)
+        let riffSize = UInt32(36) + dataSize
+
+        var wav = Data(capacity: 44 + pcm.count)
+        wav.append(contentsOf: "RIFF".utf8)
+        wav.append(contentsOf: withUnsafeBytes(of: riffSize.littleEndian) { Array($0) })
+        wav.append(contentsOf: "WAVE".utf8)
+        wav.append(contentsOf: "fmt ".utf8)
+        wav.append(contentsOf: withUnsafeBytes(of: UInt32(16).littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: UInt16(1).littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: channels.littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: sampleRate.littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: byteRate.littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: blockAlign.littleEndian) { Array($0) })
+        wav.append(contentsOf: withUnsafeBytes(of: bitsPerSample.littleEndian) { Array($0) })
+        wav.append(contentsOf: "data".utf8)
+        wav.append(contentsOf: withUnsafeBytes(of: dataSize.littleEndian) { Array($0) })
+        wav.append(pcm)
+        return wav
+    }
+
+    private func extractErrorMessage(from data: Data?, status: Int) -> String {
+        if let data = data,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let errObj = json["error"] as? [String: Any], let msg = errObj["message"] as? String, !msg.isEmpty {
+                return String(msg.prefix(64))
+            }
+            if let errStr = json["error"] as? String, !errStr.isEmpty {
+                return String(errStr.prefix(64))
+            }
+            if let msg = json["message"] as? String, !msg.isEmpty {
+                return String(msg.prefix(64))
+            }
+        }
+        return "Server error (\(status))"
+    }
+
+    private func uploadAudio(data: Data, token: String, deviceId: String, manualTerms: String) {
+        guard let url = URL(string: SharedConfig.workerURL) else {
+            captureState = .idle
+            captureError = "Invalid server URL"
+            refreshVoiceState()
+            return
+        }
+        let boundary = "VerbatimBoundary-\(UUID().uuidString)"
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 45
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue(deviceId, forHTTPHeaderField: "X-Verbatim-Device-Id")
+
+        var body = Data()
+        func append(_ s: String) { body.append(s.data(using: .utf8)!) }
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"file\"; filename=\"dictation.wav\"\r\n")
+        append("Content-Type: audio/wav\r\n\r\n")
+        body.append(data)
+        append("\r\n--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"manual_terms\"\r\n\r\n")
+        append(manualTerms)
+        append("\r\n--\(boundary)--\r\n")
+        req.httpBody = body
+
+        uploadTask?.cancel()
+        uploadTask = URLSession.shared.dataTask(with: req) { [weak self] respData, resp, err in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.uploadTask = nil
+                self.captureState = .idle
+                if let err = err {
+                    if (err as NSError).code == NSURLErrorCancelled {
+                        self.refreshVoiceState()
+                        return
+                    }
+                    self.captureError = "Network: \(String(err.localizedDescription.prefix(48)))"
+                    self.refreshVoiceState()
+                    return
+                }
+                guard let http = resp as? HTTPURLResponse else {
+                    self.captureError = "No server response"
+                    self.refreshVoiceState()
+                    return
+                }
+                guard (200..<300).contains(http.statusCode) else {
+                    self.captureError = self.extractErrorMessage(from: respData, status: http.statusCode)
+                    self.refreshVoiceState()
+                    return
+                }
+                guard let respData = respData,
+                      let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
+                      let text = (json["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                    self.captureError = "Bad server response (\(http.statusCode))"
+                    self.refreshVoiceState()
+                    return
+                }
+                if text.isEmpty {
+                    self.captureError = "Nothing heard"
+                } else {
+                    let addSpace = self.shared?.bool(forKey: SharedConfig.keyTrailingSpace) ?? false
+                    self.textDocumentProxy.insertText(addSpace ? text + " " : text)
+                    let durationSec = max(1.0, Double(data.count) / 32000.0)
+                    let verifiedTerms = (json["verified_terms"] as? [String]) ?? []
+                    self.syncKeyboardDictationToCloud(
+                        text: text,
+                        verifiedTerms: verifiedTerms,
+                        durationSec: durationSec,
+                        token: token,
+                        deviceId: deviceId
+                    )
+                }
+                self.refreshVoiceState()
+            }
+        }
+        uploadTask?.resume()
+    }
+
+    private func syncKeyboardDictationToCloud(text: String, verifiedTerms: [String], durationSec: Double, token: String, deviceId: String) {
+        let words = text.split { $0.isWhitespace || $0.isNewline }.count
+        guard words > 0 else { return }
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        df.timeZone = TimeZone(secondsFromGMT: 0)
+        let day = df.string(from: Date())
+        let displayName = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeName = displayName.isEmpty ? "iPhone" : displayName
+        let createdAt = ISO8601DateFormatter().string(from: Date())
+
+        if let statsURL = URL(string: SharedConfig.statsURL) {
+            var req = URLRequest(url: statsURL)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue(deviceId, forHTTPHeaderField: "X-Verbatim-Device-Id")
+            let payload: [String: Any] = [
+                "day": day,
+                "words": words,
+                "runs": 1,
+                "speech_seconds": durationSec,
+                "device_id": deviceId,
+                "device_type": "Phone",
+                "display_name": safeName,
+            ]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+            URLSession.shared.dataTask(with: req).resume()
+        }
+
+        if let histURL = URL(string: SharedConfig.historyURL) {
+            var req = URLRequest(url: histURL)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue(deviceId, forHTTPHeaderField: "X-Verbatim-Device-Id")
+            let entry: [String: Any] = [
+                "id": "ios-\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6))",
+                "text": text,
+                "verified_terms": verifiedTerms,
+                "duration_sec": durationSec,
+                "device_id": deviceId,
+                "device_name": safeName,
+                "device_type": "Phone",
+                "created_at": createdAt,
+            ]
+            let payload: [String: Any] = [
+                "action": "upsert",
+                "entries": [entry],
+            ]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+            URLSession.shared.dataTask(with: req).resume()
         }
     }
 
     @objc private func cancelTapped() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        shared?.set("idle", forKey: SharedConfig.keyState)
-        shared?.synchronize()
-        postDarwin(SharedConfig.notifyCancel)
+        keyHaptic.impactOccurred()
+        pendingStart = false
+        userRequestedStop = true
+        webCapture.stop()
+        uploadTask?.cancel()
+        uploadTask = nil
+        pcmBuffer.removeAll(keepingCapacity: false)
+        captureLevel = 0
+        captureError = nil
+        captureState = .idle
         refreshVoiceState()
     }
 
