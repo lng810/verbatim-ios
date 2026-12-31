@@ -145,7 +145,12 @@ final class WebAudioCapture: NSObject {
       try {
         try { if (audioSession) audioSession.type = 'play-and-record'; } catch (_) {}
         stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: true,
+            channelCount: 1,
+          },
         });
         if (stopping) { stream.getTracks().forEach(track => track.stop()); return; }
         const track = stream.getAudioTracks()[0];
@@ -172,26 +177,25 @@ final class WebAudioCapture: NSObject {
           if (performance.now() - lastHeartbeat > 3000) interrupted('native-heartbeat-expired');
         }, 500);
         const step = context.sampleRate / targetRate;
-        let position = 0, sum = 0, count = 0, sentStarted = false;
+        let position = 0, sentStarted = false, prevSample = 0;
         processor.onaudioprocess = event => {
           if (!sentStarted) {
             sentStarted = true;
             post({ type: 'started', sampleRate: context.sampleRate });
           }
           const input = event.inputBuffer.getChannelData(0);
-          const output = new Int16Array(Math.ceil(input.length / step) + 1);
+          const output = new Int16Array(Math.ceil(input.length / step) + 2);
           let written = 0, energy = 0;
-          for (const sample of input) {
+          for (let i = 0; i < input.length; i++) {
+            const sample = input[i];
             energy += sample * sample;
-            sum += sample;
-            count += 1;
-            position += 1;
-            if (position >= step) {
-              position -= step;
-              output[written++] = Math.max(-1, Math.min(1, sum / count)) * 32767;
-              sum = 0;
-              count = 0;
+            while (position < 1 && written < output.length) {
+              const interp = prevSample + (sample - prevSample) * position;
+              output[written++] = Math.max(-1, Math.min(1, interp)) * 32767;
+              position += step;
             }
+            position -= 1;
+            prevSample = sample;
           }
           if (written > 0) {
             post({

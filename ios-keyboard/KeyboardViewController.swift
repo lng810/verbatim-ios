@@ -1416,6 +1416,15 @@ final class KeyboardViewController: UIInputViewController {
         append("\r\n--\(boundary)\r\n")
         append("Content-Disposition: form-data; name=\"manual_terms\"\r\n\r\n")
         append(manualTerms)
+        append("\r\n--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"language\"\r\n\r\n")
+        append("en")
+        let regionCode = (Locale.current.regionCode ?? "").uppercased()
+        if !regionCode.isEmpty {
+            append("\r\n--\(boundary)\r\n")
+            append("Content-Disposition: form-data; name=\"user_region\"\r\n\r\n")
+            append(regionCode == "GB" ? "UK" : regionCode)
+        }
         let activeTranslateLang = activeTranslateLanguage()
         if let activeTranslateLang = activeTranslateLang {
             append("\r\n--\(boundary)\r\n")
@@ -1425,7 +1434,7 @@ final class KeyboardViewController: UIInputViewController {
         let activeRewriteTarget = dictateMode == .rewrite ? rewriteSelectedText : ""
         if !activeRewriteTarget.isEmpty {
             append("\r\n--\(boundary)\r\n")
-            append("Content-Disposition: form-data; name=\"rewrite_target\"\r\n\r\n")
+            append("Content-Disposition: form-data; name=\"rewrite_text\"\r\n\r\n")
             append(activeRewriteTarget)
         }
         append("\r\n--\(boundary)--\r\n")

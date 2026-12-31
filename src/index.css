@@ -839,48 +839,48 @@ button.card:active {
 .ios-usage-card.plan-owner::after {
   content: "";
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 55%;
+  inset: 0;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  border-radius: inherit;
   z-index: 0;
-  animation: tierShimmerSweep 4.8s ease-in-out infinite;
+}
+
+.ios-usage-card.plan-pro.shimmer-active::after,
+.ios-usage-card.plan-owner.shimmer-active::after {
+  opacity: 1;
 }
 
 .ios-usage-card.plan-pro::after {
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 240, 180, 0.38),
-    transparent
+  background: radial-gradient(
+    110px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 240, 180, 0.42),
+    transparent 70%
   );
 }
 
 [data-theme="dark"] .ios-usage-card.plan-pro::after {
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 224, 130, 0.18),
-    transparent
+  background: radial-gradient(
+    110px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 224, 130, 0.22),
+    transparent 70%
   );
 }
 
 .ios-usage-card.plan-owner::after {
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(196, 181, 253, 0.30),
-    transparent
+  background: radial-gradient(
+    110px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(196, 181, 253, 0.34),
+    transparent 70%
   );
 }
 
 [data-theme="dark"] .ios-usage-card.plan-owner::after {
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(196, 181, 253, 0.18),
-    transparent
+  background: radial-gradient(
+    110px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(196, 181, 253, 0.22),
+    transparent 70%
   );
 }
 

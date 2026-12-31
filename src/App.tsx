@@ -2810,16 +2810,39 @@ export default function App() {
                       <div style={{ fontSize: 11.5, opacity: 0.65 }}>{planCaption}</div>
                     </>
                   );
+                  const handleShimmerMove = (e: React.TouchEvent<HTMLElement>) => {
+                    const t = e.touches[0];
+                    if (!t) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    e.currentTarget.style.setProperty("--mx", `${t.clientX - rect.left}px`);
+                    e.currentTarget.style.setProperty("--my", `${t.clientY - rect.top}px`);
+                    e.currentTarget.classList.add("shimmer-active");
+                  };
+                  const handleShimmerEnd = (e: React.TouchEvent<HTMLElement>) => {
+                    e.currentTarget.classList.remove("shimmer-active");
+                  };
                   return isClickable ? (
                     <button
                       type="button"
                       className={`ios-usage-card ${tierClass} clickable`}
+                      onTouchStart={handleShimmerMove}
+                      onTouchMove={handleShimmerMove}
+                      onTouchEnd={handleShimmerEnd}
+                      onTouchCancel={handleShimmerEnd}
                       onClick={() => openUrl("https://tryverbatim.app/upgrade.html").catch(() => {})}
                     >
                       {inner}
                     </button>
                   ) : (
-                    <div className={`ios-usage-card ${tierClass}`}>{inner}</div>
+                    <div
+                      className={`ios-usage-card ${tierClass}`}
+                      onTouchStart={handleShimmerMove}
+                      onTouchMove={handleShimmerMove}
+                      onTouchEnd={handleShimmerEnd}
+                      onTouchCancel={handleShimmerEnd}
+                    >
+                      {inner}
+                    </div>
                   );
                 })()}
               </>
