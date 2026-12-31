@@ -162,6 +162,111 @@ private final class WaveformView: UIView {
     }
 }
 
+// MARK: - Live Bouncing Dots (Processing State)
+
+private final class BouncingDotsView: UIView {
+    var dotColor: UIColor = .systemBackground {
+        didSet {
+            for dot in dots { dot.backgroundColor = dotColor }
+        }
+    }
+    private let dots: [UIView] = (0..<3).map { _ in UIView() }
+    private var animating = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        let stack = UIStackView(arrangedSubviews: dots)
+        stack.axis = .horizontal
+        stack.spacing = 6
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        for dot in dots {
+            dot.backgroundColor = dotColor
+            dot.layer.cornerRadius = 4
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                dot.widthAnchor.constraint(equalToConstant: 8),
+                dot.heightAnchor.constraint(equalToConstant: 8),
+            ])
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func startAnimating() {
+        guard !animating else { return }
+        animating = true
+        let base = CACurrentMediaTime()
+        for (i, dot) in dots.enumerated() {
+            let bounce = CAKeyframeAnimation(keyPath: "transform.translation.y")
+            bounce.values = [0, -6.5, 0, 0]
+            bounce.keyTimes = [0, 0.28, 0.56, 1.0]
+            bounce.duration = 1.05
+            bounce.beginTime = base + Double(i) * 0.16
+            bounce.repeatCount = .infinity
+            bounce.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [0.45, 1.0, 0.45, 0.45]
+            fade.keyTimes = [0, 0.28, 0.56, 1.0]
+            fade.duration = 1.05
+            fade.beginTime = base + Double(i) * 0.16
+            fade.repeatCount = .infinity
+            fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+
+            dot.layer.add(bounce, forKey: "bounce")
+            dot.layer.add(fade, forKey: "fade")
+        }
+    }
+
+    func stopAnimating() {
+        guard animating else { return }
+        animating = false
+        for dot in dots {
+            dot.layer.removeAllAnimations()
+            dot.alpha = 1
+            dot.transform = .identity
+        }
+    }
+}
+
+// MARK: - Canonical Verbatim Tick Mark (Done State)
+
+private final class VerbatimTickView: UIView {
+    var tint: UIColor = UIColor(red: 0.06, green: 0.73, blue: 0.51, alpha: 1.0) { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let s = min(rect.width, rect.height) / 16.0
+        ctx.saveGState()
+        ctx.scaleBy(x: s, y: s)
+        ctx.setStrokeColor(tint.cgColor)
+        ctx.setLineWidth(2.2)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 3.5, y: 8.5))
+        path.addLine(to: CGPoint(x: 6.5, y: 11.5))
+        path.addLine(to: CGPoint(x: 12.5, y: 4.5))
+        ctx.addPath(path.cgPath)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+}
+
 // MARK: - Keyboard View Controller
 
 final class KeyboardViewController: UIInputViewController {
@@ -181,13 +286,17 @@ final class KeyboardViewController: UIInputViewController {
     // Voice UI
     private let headerMark = VerbatimMarkView()
     private let headerLabel = UILabel()
+    private let headerModeStack = UIStackView()
     private let translatePill = UIButton(type: .system)
+    private let rewritePill = UIButton(type: .system)
     private let cancelPill = UIButton(type: .system)
     private let micOuter = UIView()
     private let pulseRing = UIView()
     private let micButton = UIButton(type: .custom)
     private let micIconView = UIImageView()
     private let waveformView = WaveformView()
+    private let bouncingDotsView = BouncingDotsView()
+    private let tickView = VerbatimTickView()
     private let statusLabel = UILabel()
     private let actionPill = UIButton(type: .system)
     private let bottomBar = UIStackView()
@@ -197,8 +306,16 @@ final class KeyboardViewController: UIInputViewController {
     private let micHaptic = UIImpactFeedbackGenerator(style: .medium)
 
     // In-keyboard capture (zero app switching via hidden WKWebView)
-    private enum CaptureState { case idle, starting, listening, transcribing }
+    private enum CaptureState { case idle, starting, listening, transcribing, done }
+    private enum DictateMode { case dictate, translate, rewrite }
     private var captureState: CaptureState = .idle
+    private var dictateMode: DictateMode = .dictate
+    private var rewriteSelectedText: String = ""
+    private var waitingForRewriteSelection = false
+    private var waitingForRewriteStartedAt: TimeInterval = 0
+    private var pendingRewriteSelection = ""
+    private var pendingRewriteChangedAt: TimeInterval = 0
+    private var doneResetTimer: Timer?
     private var captureStartedAt: TimeInterval = 0
     private var captureLevel: CGFloat = 0
     private var captureError: String?
@@ -254,6 +371,7 @@ final class KeyboardViewController: UIInputViewController {
 
     deinit {
         pollTimer?.invalidate()
+        doneResetTimer?.invalidate()
         stopBackspaceRepeat()
         uploadTask?.cancel()
         webCapture.tearDown()
@@ -365,13 +483,31 @@ final class KeyboardViewController: UIInputViewController {
         cancelPill.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
         cancelPill.translatesAutoresizingMaskIntoConstraints = false
 
-        translatePill.setTitle("EN", for: .normal)
+        let pillIconConfig = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        translatePill.setImage(UIImage(systemName: "globe", withConfiguration: pillIconConfig), for: .normal)
+        translatePill.setTitle(" ES", for: .normal)
         translatePill.titleLabel?.font = pjsFont(size: 11.5, weight: "SemiBold")
         translatePill.layer.cornerRadius = 12
         translatePill.layer.borderWidth = 0.75
-        translatePill.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        translatePill.contentEdgeInsets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 10)
         translatePill.addTarget(self, action: #selector(translatePillTapped), for: .touchUpInside)
         translatePill.translatesAutoresizingMaskIntoConstraints = false
+
+        rewritePill.setImage(UIImage(systemName: "pencil", withConfiguration: pillIconConfig), for: .normal)
+        rewritePill.setTitle(" Rewrite", for: .normal)
+        rewritePill.titleLabel?.font = pjsFont(size: 11.5, weight: "SemiBold")
+        rewritePill.layer.cornerRadius = 12
+        rewritePill.layer.borderWidth = 0.75
+        rewritePill.contentEdgeInsets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 10)
+        rewritePill.addTarget(self, action: #selector(rewritePillTapped), for: .touchUpInside)
+        rewritePill.translatesAutoresizingMaskIntoConstraints = false
+
+        headerModeStack.addArrangedSubview(translatePill)
+        headerModeStack.addArrangedSubview(rewritePill)
+        headerModeStack.axis = .horizontal
+        headerModeStack.spacing = 6
+        headerModeStack.alignment = .center
+        headerModeStack.translatesAutoresizingMaskIntoConstraints = false
 
         let brandStack = UIStackView(arrangedSubviews: [headerMark, headerLabel])
         brandStack.axis = .horizontal
@@ -380,7 +516,7 @@ final class KeyboardViewController: UIInputViewController {
         brandStack.translatesAutoresizingMaskIntoConstraints = false
 
         header.addSubview(brandStack)
-        header.addSubview(translatePill)
+        header.addSubview(headerModeStack)
         header.addSubview(cancelPill)
 
         // Mic button & pulse ring
@@ -399,8 +535,8 @@ final class KeyboardViewController: UIInputViewController {
         micButton.translatesAutoresizingMaskIntoConstraints = false
         micOuter.addSubview(micButton)
 
-        let micConfig = UIImage.SymbolConfiguration(pointSize: 30, weight: .semibold)
-        micIconView.image = UIImage(systemName: "mic.fill", withConfiguration: micConfig)
+        let micConfig = UIImage.SymbolConfiguration(pointSize: 30, weight: .medium)
+        micIconView.image = UIImage(systemName: "mic", withConfiguration: micConfig)
         micIconView.contentMode = .scaleAspectFit
         micIconView.isUserInteractionEnabled = false
         micIconView.translatesAutoresizingMaskIntoConstraints = false
@@ -410,6 +546,16 @@ final class KeyboardViewController: UIInputViewController {
         waveformView.isUserInteractionEnabled = false
         waveformView.translatesAutoresizingMaskIntoConstraints = false
         micButton.addSubview(waveformView)
+
+        bouncingDotsView.isHidden = true
+        bouncingDotsView.isUserInteractionEnabled = false
+        bouncingDotsView.translatesAutoresizingMaskIntoConstraints = false
+        micButton.addSubview(bouncingDotsView)
+
+        tickView.isHidden = true
+        tickView.isUserInteractionEnabled = false
+        tickView.translatesAutoresizingMaskIntoConstraints = false
+        micButton.addSubview(tickView)
 
         // Status label
         statusLabel.font = pjsFont(size: 13, weight: "Medium")
@@ -459,8 +605,8 @@ final class KeyboardViewController: UIInputViewController {
             cancelPill.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             cancelPill.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
-            translatePill.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            translatePill.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            headerModeStack.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            headerModeStack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             // Center hero stage visually between header bottom (40pt) and bottomBar top (220pt -> midpoint 130pt)
             micOuter.centerXAnchor.constraint(equalTo: voiceContainer.centerXAnchor),
@@ -487,6 +633,16 @@ final class KeyboardViewController: UIInputViewController {
             waveformView.centerYAnchor.constraint(equalTo: micButton.centerYAnchor),
             waveformView.widthAnchor.constraint(equalToConstant: 44),
             waveformView.heightAnchor.constraint(equalToConstant: 36),
+
+            bouncingDotsView.centerXAnchor.constraint(equalTo: micButton.centerXAnchor),
+            bouncingDotsView.centerYAnchor.constraint(equalTo: micButton.centerYAnchor),
+            bouncingDotsView.widthAnchor.constraint(equalToConstant: 44),
+            bouncingDotsView.heightAnchor.constraint(equalToConstant: 30),
+
+            tickView.centerXAnchor.constraint(equalTo: micButton.centerXAnchor),
+            tickView.centerYAnchor.constraint(equalTo: micButton.centerYAnchor),
+            tickView.widthAnchor.constraint(equalToConstant: 32),
+            tickView.heightAnchor.constraint(equalToConstant: 32),
 
             statusLabel.topAnchor.constraint(equalTo: micOuter.bottomAnchor, constant: 8),
             statusLabel.centerXAnchor.constraint(equalTo: voiceContainer.centerXAnchor),
@@ -636,6 +792,7 @@ final class KeyboardViewController: UIInputViewController {
         micButton.backgroundColor = fg
         micIconView.tintColor = fgInv
         waveformView.barColor = fgInv
+        bouncingDotsView.dotColor = fgInv
         pulseRing.layer.borderColor = fg.withAlphaComponent(0.45).cgColor
         statusLabel.textColor = muted
         actionPill.backgroundColor = fg
@@ -714,25 +871,58 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - Voice State Sync
 
     private func refreshVoiceState() {
+        // Match Windows Rewrite mode, debounced 0.85s so iPhone users can double-tap and drag selection handles
+        if waitingForRewriteSelection && dictateMode == .rewrite && captureState == .idle {
+            let now = Date().timeIntervalSince1970
+            let selected = (textDocumentProxy.selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !selected.isEmpty {
+                if selected != pendingRewriteSelection {
+                    pendingRewriteSelection = selected
+                    pendingRewriteChangedAt = now
+                } else if now - pendingRewriteChangedAt >= 0.85 {
+                    waitingForRewriteSelection = false
+                    pendingRewriteSelection = ""
+                    rewriteSelectedText = selected
+                    captureError = nil
+                    micHaptic.impactOccurred()
+                    beginRewriteCapture()
+                }
+            } else {
+                pendingRewriteSelection = ""
+                if now - waitingForRewriteStartedAt >= 12.0 {
+                    waitingForRewriteSelection = false
+                    captureError = nil
+                }
+            }
+        }
+
         let token = (shared?.string(forKey: SharedConfig.keyToken) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let signedIn = !token.isEmpty
 
         actionPill.isHidden = signedIn
-        let isBusy = captureState == .starting || captureState == .listening || captureState == .transcribing
+        let isBusy = captureState == .starting || captureState == .listening || captureState == .transcribing || waitingForRewriteSelection
         cancelPill.isHidden = !isBusy
-        translatePill.isHidden = isBusy || !signedIn
-        updateTranslatePillAppearance()
+        headerModeStack.isHidden = isBusy || !signedIn
+        updateModePillsAndColors()
+
+        let outlineMic = UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .medium))
 
         switch captureState {
         case .starting:
             micIconView.isHidden = false
-            micIconView.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .semibold))
+            micIconView.image = outlineMic
             waveformView.isHidden = true
+            bouncingDotsView.isHidden = true
+            bouncingDotsView.stopAnimating()
+            tickView.isHidden = true
             setStatus("Starting mic\u{2026}", color: isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1))
             animatePulse(active: true)
         case .listening:
             micIconView.isHidden = true
             waveformView.isHidden = false
+            bouncingDotsView.isHidden = true
+            bouncingDotsView.stopAnimating()
+            tickView.isHidden = true
             waveformView.update(level: captureLevel, listening: true)
             let elapsed = max(0, Int(Date().timeIntervalSince1970 - captureStartedAt))
             let remaining = max(0, SharedConfig.maxDurationSec - elapsed)
@@ -743,23 +933,61 @@ final class KeyboardViewController: UIInputViewController {
             }
             animatePulse(active: true)
         case .transcribing:
-            micIconView.isHidden = false
-            micIconView.image = UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28, weight: .semibold))
+            micIconView.isHidden = true
             waveformView.isHidden = true
-            setStatus("Transcribing\u{2026}", color: isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1))
+            tickView.isHidden = true
+            bouncingDotsView.isHidden = false
+            bouncingDotsView.startAnimating()
+            setStatus("Cleaning up\u{2026}", color: isDark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1))
+            animatePulse(active: false)
+        case .done:
+            micIconView.isHidden = true
+            waveformView.isHidden = true
+            bouncingDotsView.isHidden = true
+            bouncingDotsView.stopAnimating()
+            if tickView.isHidden {
+                tickView.isHidden = false
+                tickView.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
+                tickView.alpha = 0
+                UIView.animate(
+                    withDuration: 0.28,
+                    delay: 0,
+                    usingSpringWithDamping: 0.62,
+                    initialSpringVelocity: 0.5,
+                    options: [.allowUserInteraction]
+                ) {
+                    self.tickView.transform = .identity
+                    self.tickView.alpha = 1
+                }
+            }
+            setStatus("Inserted", color: UIColor(red: 0.06, green: 0.73, blue: 0.51, alpha: 1.0))
             animatePulse(active: false)
         case .idle:
             micIconView.isHidden = false
-            micIconView.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .semibold))
+            micIconView.image = outlineMic
             waveformView.isHidden = true
+            bouncingDotsView.isHidden = true
+            bouncingDotsView.stopAnimating()
+            tickView.isHidden = true
             if let err = captureError, !err.isEmpty {
                 setStatus(err, color: .systemRed)
             } else if !signedIn {
                 setStatus("Sign in to dictate", color: isDark ? UIColor(white: 0.65, alpha: 1) : UIColor(white: 0.42, alpha: 1))
+            } else if dictateMode == .translate {
+                let lang = configuredTranslateLanguage()
+                let blue = isDark ? UIColor(red: 0.58, green: 0.77, blue: 0.99, alpha: 1) : UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1)
+                setStatus("Tap to translate \u{2192} \(lang)", color: blue)
+            } else if waitingForRewriteSelection {
+                let violet = isDark ? UIColor(red: 0.77, green: 0.71, blue: 0.99, alpha: 1) : UIColor(red: 0.43, green: 0.16, blue: 0.85, alpha: 1)
+                let msg = pendingRewriteSelection.isEmpty ? "Select text to rewrite" : "Hold still to start\u{2026}"
+                setStatus(msg, color: violet)
+            } else if dictateMode == .rewrite {
+                let violet = isDark ? UIColor(red: 0.77, green: 0.71, blue: 0.99, alpha: 1) : UIColor(red: 0.43, green: 0.16, blue: 0.85, alpha: 1)
+                setStatus("Tap & speak edit for selection", color: violet)
             } else {
                 setStatus("Tap to dictate", color: isDark ? UIColor(white: 0.65, alpha: 1) : UIColor(white: 0.42, alpha: 1))
             }
-            animatePulse(active: false)
+            animatePulse(active: waitingForRewriteSelection)
         }
     }
 
@@ -801,23 +1029,47 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         captureError = nil
+        doneResetTimer?.invalidate()
+        doneResetTimer = nil
         switch captureState {
         case .listening:
             stopAndTranscribeInKeyboard()
         case .starting, .transcribing:
             return
-        case .idle:
-            pcmBuffer.removeAll(keepingCapacity: true)
-            captureLevel = 0
-            captureState = .starting
-            if webCapture.isReady {
-                pendingStart = false
-                beginWebCapture()
+        case .idle, .done:
+            if dictateMode == .rewrite {
+                let selected = (textDocumentProxy.selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if selected.isEmpty {
+                    waitingForRewriteSelection = true
+                    waitingForRewriteStartedAt = Date().timeIntervalSince1970
+                    pendingRewriteSelection = ""
+                    pendingRewriteChangedAt = 0
+                    captureError = nil
+                    refreshVoiceState()
+                    return
+                }
+                waitingForRewriteSelection = false
+                pendingRewriteSelection = ""
+                rewriteSelectedText = selected
             } else {
-                pendingStart = true
+                waitingForRewriteSelection = false
+                rewriteSelectedText = ""
             }
-            refreshVoiceState()
+            beginRewriteCapture()
         }
+    }
+
+    private func beginRewriteCapture() {
+        pcmBuffer.removeAll(keepingCapacity: true)
+        captureLevel = 0
+        captureState = .starting
+        if webCapture.isReady {
+            pendingStart = false
+            beginWebCapture()
+        } else {
+            pendingStart = true
+        }
+        refreshVoiceState()
     }
 
     private func beginWebCapture() {
@@ -935,6 +1187,12 @@ final class KeyboardViewController: UIInputViewController {
             append("Content-Disposition: form-data; name=\"translate_to\"\r\n\r\n")
             append(activeTranslateLang)
         }
+        let activeRewriteTarget = dictateMode == .rewrite ? rewriteSelectedText : ""
+        if !activeRewriteTarget.isEmpty {
+            append("\r\n--\(boundary)\r\n")
+            append("Content-Disposition: form-data; name=\"rewrite_target\"\r\n\r\n")
+            append(activeRewriteTarget)
+        }
         append("\r\n--\(boundary)--\r\n")
         req.httpBody = body
 
@@ -972,6 +1230,7 @@ final class KeyboardViewController: UIInputViewController {
                 }
                 if text.isEmpty {
                     self.captureError = "Nothing heard"
+                    self.captureState = .idle
                 } else {
                     let addSpace = self.shared?.bool(forKey: SharedConfig.keyTrailingSpace) ?? false
                     self.textDocumentProxy.insertText(addSpace ? text + " " : text)
@@ -987,6 +1246,13 @@ final class KeyboardViewController: UIInputViewController {
                         token: token,
                         deviceId: deviceId
                     )
+                    self.captureState = .done
+                    self.doneResetTimer?.invalidate()
+                    self.doneResetTimer = Timer.scheduledTimer(withTimeInterval: 0.85, repeats: false) { [weak self] _ in
+                        guard let self = self, self.captureState == .done else { return }
+                        self.captureState = .idle
+                        self.refreshVoiceState()
+                    }
                 }
                 self.refreshVoiceState()
             }
@@ -994,55 +1260,113 @@ final class KeyboardViewController: UIInputViewController {
         uploadTask?.resume()
     }
 
-    private static let translateOptions: [(code: String, lang: String)] = [
-        ("EN", ""),
-        ("ES", "Spanish (Spain)"),
-        ("FR", "French"),
-        ("DE", "German"),
-        ("JA", "Japanese"),
-        ("ZH", "Mandarin (Simplified)"),
+    private static let translateCodeMap: [String: String] = [
+        "Spanish (Spain)": "ES",
+        "Spanish (Latin America)": "ES",
+        "French": "FR",
+        "German": "DE",
+        "Italian": "IT",
+        "Portuguese (Brazil)": "PT",
+        "Portuguese (Portugal)": "PT",
+        "Dutch": "NL",
+        "Polish": "PL",
+        "Japanese": "JA",
+        "Korean": "KO",
+        "Mandarin (Simplified)": "ZH",
+        "Mandarin (Traditional, Taiwan)": "繁",
+        "Cantonese (Traditional, Hong Kong)": "粵",
+        "Arabic": "AR",
+        "Hindi": "HI",
     ]
 
-    private func activeTranslateLanguage() -> String? {
-        guard let raw = shared?.string(forKey: SharedConfig.keyTranslateLanguage), !raw.isEmpty else {
-            return nil
-        }
-        return raw
+    private func configuredTranslateLanguage() -> String {
+        let raw = (shared?.string(forKey: SharedConfig.keyTranslateLanguage) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? "Spanish (Spain)" : raw
     }
 
-    private func updateTranslatePillAppearance() {
+    private func activeTranslateLanguage() -> String? {
+        guard dictateMode == .translate else { return nil }
+        return configuredTranslateLanguage()
+    }
+
+    private func updateModePillsAndColors() {
         let dark = traitCollection.userInterfaceStyle == .dark
-        let activeLang = activeTranslateLanguage()
-        let code = Self.translateOptions.first(where: { $0.lang == (activeLang ?? "") })?.code ?? "EN"
-        translatePill.setTitle(code == "EN" ? "EN" : "EN \u{2192} \(code)", for: .normal)
-        if code == "EN" {
-            let fg = dark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.35, alpha: 1)
-            translatePill.setTitleColor(fg, for: .normal)
-            translatePill.backgroundColor = dark ? UIColor(white: 0.2, alpha: 0.65) : UIColor(white: 0.92, alpha: 0.9)
-            translatePill.layer.borderColor = (dark ? UIColor(white: 0.35, alpha: 0.5) : UIColor(white: 0.78, alpha: 0.8)).cgColor
-        } else {
-            let blue = dark ? UIColor(red: 0.58, green: 0.77, blue: 0.99, alpha: 1) : UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1)
+        let lang = configuredTranslateLanguage()
+        let code = Self.translateCodeMap[lang] ?? "ES"
+        translatePill.setTitle(" \(code)", for: .normal)
+
+        let neutralBg = dark ? UIColor(white: 1.0, alpha: 0.10) : UIColor(white: 1.0, alpha: 0.85)
+        let neutralBorder = dark ? UIColor(white: 1.0, alpha: 0.18) : UIColor(white: 0.0, alpha: 0.14)
+        let neutralFg = dark ? UIColor(white: 0.82, alpha: 1.0) : UIColor(white: 0.25, alpha: 1.0)
+
+        let blue = dark ? UIColor(red: 0.58, green: 0.77, blue: 0.99, alpha: 1) : UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1)
+        let violet = dark ? UIColor(red: 0.77, green: 0.71, blue: 0.99, alpha: 1) : UIColor(red: 0.43, green: 0.16, blue: 0.85, alpha: 1)
+
+        if dictateMode == .translate {
             translatePill.setTitleColor(blue, for: .normal)
+            translatePill.tintColor = blue
             translatePill.backgroundColor = blue.withAlphaComponent(dark ? 0.18 : 0.12)
-            translatePill.layer.borderColor = blue.withAlphaComponent(0.35).cgColor
+            translatePill.layer.borderColor = blue.withAlphaComponent(0.42).cgColor
+        } else {
+            translatePill.setTitleColor(neutralFg, for: .normal)
+            translatePill.tintColor = neutralFg
+            translatePill.backgroundColor = neutralBg
+            translatePill.layer.borderColor = neutralBorder.cgColor
+        }
+
+        if dictateMode == .rewrite {
+            rewritePill.setTitleColor(violet, for: .normal)
+            rewritePill.tintColor = violet
+            rewritePill.backgroundColor = violet.withAlphaComponent(dark ? 0.18 : 0.12)
+            rewritePill.layer.borderColor = violet.withAlphaComponent(0.42).cgColor
+        } else {
+            rewritePill.setTitleColor(neutralFg, for: .normal)
+            rewritePill.tintColor = neutralFg
+            rewritePill.backgroundColor = neutralBg
+            rewritePill.layer.borderColor = neutralBorder.cgColor
+        }
+
+        let fg = dark ? UIColor.white : UIColor(white: 0.08, alpha: 1)
+        let fgInv = dark ? UIColor(white: 0.08, alpha: 1) : UIColor.white
+        if dictateMode == .translate {
+            micButton.backgroundColor = dark ? UIColor(red: 0.38, green: 0.65, blue: 0.98, alpha: 1) : UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1)
+            micIconView.tintColor = fgInv
+            waveformView.barColor = fgInv
+            bouncingDotsView.dotColor = fgInv
+            pulseRing.layer.borderColor = blue.withAlphaComponent(0.55).cgColor
+        } else if dictateMode == .rewrite {
+            micButton.backgroundColor = dark ? UIColor(red: 0.65, green: 0.55, blue: 0.98, alpha: 1) : UIColor(red: 0.49, green: 0.23, blue: 0.93, alpha: 1)
+            micIconView.tintColor = fgInv
+            waveformView.barColor = fgInv
+            bouncingDotsView.dotColor = fgInv
+            pulseRing.layer.borderColor = violet.withAlphaComponent(0.55).cgColor
+        } else {
+            micButton.backgroundColor = fg
+            micIconView.tintColor = fgInv
+            waveformView.barColor = fgInv
+            bouncingDotsView.dotColor = fgInv
+            pulseRing.layer.borderColor = fg.withAlphaComponent(0.45).cgColor
         }
     }
 
     @objc private func translatePillTapped() {
         keyHaptic.impactOccurred()
         animateTap(translatePill, scale: 0.92)
-        let current = activeTranslateLanguage() ?? ""
-        let idx = Self.translateOptions.firstIndex(where: { $0.lang == current }) ?? 0
-        let next = Self.translateOptions[(idx + 1) % Self.translateOptions.count]
-        if next.lang.isEmpty {
-            shared?.removeObject(forKey: SharedConfig.keyTranslateLanguage)
-            shared?.set(false, forKey: SharedConfig.keyTranslateActive)
-        } else {
-            shared?.set(next.lang, forKey: SharedConfig.keyTranslateLanguage)
-            shared?.set(true, forKey: SharedConfig.keyTranslateActive)
-        }
-        shared?.synchronize()
-        updateTranslatePillAppearance()
+        waitingForRewriteSelection = false
+        pendingRewriteSelection = ""
+        captureError = nil
+        dictateMode = dictateMode == .translate ? .dictate : .translate
+        refreshVoiceState()
+    }
+
+    @objc private func rewritePillTapped() {
+        keyHaptic.impactOccurred()
+        animateTap(rewritePill, scale: 0.92)
+        waitingForRewriteSelection = false
+        pendingRewriteSelection = ""
+        captureError = nil
+        dictateMode = dictateMode == .rewrite ? .dictate : .rewrite
+        refreshVoiceState()
     }
 
     private func syncKeyboardDictationToCloud(text: String, rawText: String?, translatedTo: String?, verifiedTerms: [String], durationSec: Double, token: String, deviceId: String) {
@@ -1111,6 +1435,7 @@ final class KeyboardViewController: UIInputViewController {
     @objc private func cancelTapped() {
         keyHaptic.impactOccurred()
         pendingStart = false
+        waitingForRewriteSelection = false
         userRequestedStop = true
         webCapture.stop()
         uploadTask?.cancel()

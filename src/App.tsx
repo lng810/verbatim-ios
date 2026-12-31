@@ -422,6 +422,36 @@ export default function App() {
       return false;
     }
   });
+  const [testCloudProvider, setTestCloudProvider] = useState<"deepgram" | "whisper">(() => {
+    try {
+      return localStorage.getItem("verbatim-test-cloud-provider") === "whisper"
+        ? "whisper"
+        : "deepgram";
+    } catch {
+      return "deepgram";
+    }
+  });
+  const [testCleanupModel, setTestCleanupModel] = useState<string>(() => {
+    try {
+      return localStorage.getItem("verbatim-test-cleanup-model") || "gemini-flash-lite-latest";
+    } catch {
+      return "gemini-flash-lite-latest";
+    }
+  });
+  const [testSearchProvider, setTestSearchProvider] = useState<"auto" | "serper" | "brave" | "google">(() => {
+    try {
+      const saved = localStorage.getItem("verbatim-test-search-provider");
+      if (saved === "serper" || saved === "brave" || saved === "google") return saved;
+    } catch {}
+    return "auto";
+  });
+  const [testSkipCleanup, setTestSkipCleanup] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("verbatim-test-skip-cleanup") === "true";
+    } catch {
+      return false;
+    }
+  });
   const [soundsEnabled, setSoundsEnabled] = useState<boolean>(() => getSavedSoundsEnabled());
   const [soundTheme, setSoundTheme] = useState<SoundThemeId>(() => getSavedSoundTheme());
   const [soundMenuOpen, setSoundMenuOpen] = useState<boolean>(false);
@@ -1911,7 +1941,7 @@ export default function App() {
               <div className="card-sub">Avg {avgWordsPerRun.toLocaleString()} per run</div>
               {activeDevices.length > 0 && (
                 <div className="stack" style={{ gap: 9, marginTop: 4, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
-                  {activeDevices.slice(0, 4).map((dev) => {
+                  {activeDevices.map((dev) => {
                     const pct = Math.max(4, Math.round(((Number(dev.words) || 0) / maxDeviceWords) * 100));
                     const isThisPhone = dev.device_id === getDeviceId();
                     const friendlyName = isThisPhone && deviceLabel.trim()
@@ -2503,7 +2533,7 @@ export default function App() {
         })()}
 
         {tab === "account" && accountView === "dictionary" && (
-          <div key="tab-account-dict" className="tab-panel stack">
+          <div key="tab-account-dict" className="tab-panel submenu-panel stack">
             <div className="row-between">
               <button
                 type="button"
@@ -2901,7 +2931,7 @@ export default function App() {
         )}
 
         {tab === "account" && accountView === "settings" && (
-          <div key="tab-account-settings" className="tab-panel stack">
+          <div key="tab-account-settings" className="tab-panel submenu-panel stack">
             <div className="row-between">
               <button
                 type="button"
@@ -3285,48 +3315,50 @@ export default function App() {
               </div>
             </div>
 
-            <div className="card">
-              <div className="row-between">
-                <div>
-                  <div className="card-title">Updates</div>
-                  <div className="card-sub">
-                    {updateMessage ||
-                      (availableUpdate
-                        ? `v${availableUpdate.version} is ready to install`
-                        : `Installed: v${appVersion.version}`)}
+            {!isIOSDevice && (
+              <div className="card">
+                <div className="row-between">
+                  <div>
+                    <div className="card-title">Updates</div>
+                    <div className="card-sub">
+                      {updateMessage ||
+                        (availableUpdate
+                          ? `v${availableUpdate.version} is ready to install`
+                          : `Installed: v${appVersion.version}`)}
+                    </div>
                   </div>
+                  {availableUpdate ? (
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      disabled={updateStatus === "downloading"}
+                      onClick={installAvailableUpdate}
+                    >
+                      {updateStatus === "downloading" ? `${updateProgress}%` : "Install"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={updateStatus === "checking"}
+                      onClick={() => runUpdateCheck(false)}
+                    >
+                      {updateStatus === "checking" ? "Checking…" : "Check"}
+                    </button>
+                  )}
                 </div>
-                {availableUpdate ? (
-                  <button
-                    type="button"
-                    className="btn small primary"
-                    disabled={updateStatus === "downloading"}
-                    onClick={installAvailableUpdate}
-                  >
-                    {updateStatus === "downloading" ? `${updateProgress}%` : "Install"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn small"
-                    disabled={updateStatus === "checking"}
-                    onClick={() => runUpdateCheck(false)}
-                  >
-                    {updateStatus === "checking" ? "Checking…" : "Check"}
-                  </button>
+                {updateStatus === "downloading" && (
+                  <div className="usage-bar">
+                    <div className="usage-fill" style={{ width: `${updateProgress}%` }} />
+                  </div>
                 )}
               </div>
-              {updateStatus === "downloading" && (
-                <div className="usage-bar">
-                  <div className="usage-fill" style={{ width: `${updateProgress}%` }} />
-                </div>
-              )}
-            </div>
+            )}
           </div>
         )}
 
         {tab === "account" && accountView === "testing" && isOwnerAccount && (
-          <div key="tab-account-testing" className="tab-panel stack">
+          <div key="tab-account-testing" className="tab-panel submenu-panel stack">
             <div className="row-between">
               <button
                 type="button"
@@ -3385,6 +3417,100 @@ export default function App() {
                     {opt.label}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            <div className="card" style={{ gap: 12 }}>
+              <div>
+                <div className="card-title">Pipeline Models (A/B Test)</div>
+                <div className="card-sub">
+                  Choose the exact speech-to-text, cleanup and search provider used for in-app dictations and file transcriptions.
+                </div>
+              </div>
+
+              <div>
+                <div className="card-sub" style={{ marginBottom: 6 }}>Cloud STT Provider</div>
+                <div className="segmented">
+                  {(
+                    [
+                      { id: "deepgram", label: "Deepgram Nova-3" },
+                      { id: "whisper", label: "Whisper Turbo" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`seg-btn ${testCloudProvider === opt.id ? "active" : ""}`}
+                      onClick={() => {
+                        setTestCloudProvider(opt.id);
+                        try { localStorage.setItem("verbatim-test-cloud-provider", opt.id); } catch {}
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="card-sub" style={{ marginBottom: 6 }}>Cleanup Model</div>
+                <select
+                  className="input"
+                  style={{ height: 42, fontSize: 13.5 }}
+                  value={testCleanupModel}
+                  onChange={(e) => {
+                    setTestCleanupModel(e.target.value);
+                    try { localStorage.setItem("verbatim-test-cleanup-model", e.target.value); } catch {}
+                  }}
+                >
+                  <option value="gemini-flash-lite-latest">Gemini Flash-Lite</option>
+                  <option value="openai/gpt-oss-20b">Groq GPT-OSS 20B</option>
+                </select>
+              </div>
+
+              <div>
+                <div className="card-sub" style={{ marginBottom: 6 }}>Search Provider</div>
+                <select
+                  className="input"
+                  style={{ height: 42, fontSize: 13.5 }}
+                  value={testSearchProvider}
+                  onChange={(e) => {
+                    const val = e.target.value as "auto" | "serper" | "brave" | "google";
+                    setTestSearchProvider(val);
+                    try { localStorage.setItem("verbatim-test-search-provider", val); } catch {}
+                  }}
+                >
+                  <option value="auto">Auto (Serper → Google)</option>
+                  <option value="serper">Serper → Google fallback</option>
+                  <option value="brave">Brave → Google fallback</option>
+                  <option value="google">Google Search only</option>
+                </select>
+              </div>
+
+              <div>
+                <div className="card-sub" style={{ marginBottom: 6 }}>AI Cleanup</div>
+                <div className="segmented">
+                  <button
+                    type="button"
+                    className={`seg-btn ${!testSkipCleanup ? "active" : ""}`}
+                    onClick={() => {
+                      setTestSkipCleanup(false);
+                      try { localStorage.setItem("verbatim-test-skip-cleanup", "false"); } catch {}
+                    }}
+                  >
+                    On
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${testSkipCleanup ? "active" : ""}`}
+                    onClick={() => {
+                      setTestSkipCleanup(true);
+                      try { localStorage.setItem("verbatim-test-skip-cleanup", "true"); } catch {}
+                    }}
+                  >
+                    Off (Raw STT)
+                  </button>
+                </div>
               </div>
             </div>
           </div>

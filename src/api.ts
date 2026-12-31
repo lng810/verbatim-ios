@@ -378,10 +378,15 @@ export function getDeviceId(): string {
   } catch {}
   let id = localStorage.getItem(DEVICE_ID_KEY);
   if (!id) {
+    const isIOS =
+      typeof navigator !== "undefined" &&
+      (/iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+    const prefix = isIOS ? "ios" : "android";
     id =
       typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? `android-${crypto.randomUUID()}`
-        : `android-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        ? `${prefix}-${crypto.randomUUID()}`
+        : `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     localStorage.setItem(DEVICE_ID_KEY, id);
   }
   return id;
@@ -898,6 +903,23 @@ export async function dictateAudio(
   if (options?.rewriteInstruction) {
     fd.append("rewrite_instruction", options.rewriteInstruction);
   }
+  try {
+    const testStt = localStorage.getItem("verbatim-test-cloud-provider");
+    if (testStt === "whisper" || testStt === "deepgram") {
+      fd.append("stt_provider", testStt);
+    }
+    const testCleanupModel = localStorage.getItem("verbatim-test-cleanup-model");
+    if (testCleanupModel) {
+      fd.append("cleanup_model", testCleanupModel);
+    }
+    const testSearch = localStorage.getItem("verbatim-test-search-provider");
+    if (testSearch && testSearch !== "auto") {
+      fd.append("search_provider", testSearch);
+    }
+    if (!options?.skipCleanup && localStorage.getItem("verbatim-test-skip-cleanup") === "true") {
+      fd.append("skip_cleanup", "true");
+    }
+  } catch {}
 
   const res = await fetch(`${WORKER_BASE_URL}/dictate`, {
     method: "POST",
