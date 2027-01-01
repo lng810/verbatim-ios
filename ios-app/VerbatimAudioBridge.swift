@@ -3,6 +3,7 @@ import UIKit
 import AVFoundation
 
 private enum BridgeConfig {
+    static let keyTranslateLanguage = "kb_translate_language"
     static let appGroup = "group.5c5429a7b5380beb.1"
     static let workerURL = "https://spokenly-gemini-search.nglucas810.workers.dev/v1/dictate"
 
@@ -783,7 +784,7 @@ private final class OverlayMarkView: UIView {
         }
     }
 
-    @objc func syncState(token: String, deviceId: String, manualTermsJson: String, isDark: Bool, trailingSpace: Bool, hapticsEnabled: Bool) {
+    @objc func syncState(token: String, deviceId: String, manualTermsJson: String, isDark: Bool, trailingSpace: Bool, hapticsEnabled: Bool, translateLanguage: String) {
         if !token.isEmpty {
             sharedDefaults?.set(token, forKey: BridgeConfig.keyToken)
         }
@@ -792,6 +793,7 @@ private final class OverlayMarkView: UIView {
         sharedDefaults?.set(isDark, forKey: BridgeConfig.keyIsDark)
         sharedDefaults?.set(trailingSpace, forKey: BridgeConfig.keyTrailingSpace)
         sharedDefaults?.set(hapticsEnabled, forKey: BridgeConfig.keyHapticsEnabled)
+        sharedDefaults?.set(translateLanguage, forKey: BridgeConfig.keyTranslateLanguage)
         sharedDefaults?.synchronize()
     }
 
@@ -821,7 +823,8 @@ public func verbatim_ios_sync_state(
     _ manualTermsPtr: UnsafePointer<CChar>?,
     _ isDark: Bool,
     _ trailingSpace: Bool,
-    _ hapticsEnabled: Bool
+    _ hapticsEnabled: Bool,
+    _ translateLanguagePtr: UnsafePointer<CChar>?
 ) {
     let token = tokenPtr.map { String(cString: $0) } ?? ""
     let deviceId = deviceIdPtr.map { String(cString: $0) } ?? ""
@@ -832,7 +835,8 @@ public func verbatim_ios_sync_state(
         manualTermsJson: manualTerms,
         isDark: isDark,
         trailingSpace: trailingSpace,
-        hapticsEnabled: hapticsEnabled
+        hapticsEnabled: hapticsEnabled,
+        translateLanguage: translateLanguagePtr.map { String(cString: $0) } ?? ""
     )
 }
 

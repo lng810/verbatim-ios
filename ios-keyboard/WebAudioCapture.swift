@@ -177,6 +177,20 @@ final class WebAudioCapture: NSObject {
           if (performance.now() - lastHeartbeat > 3000) interrupted('native-heartbeat-expired');
         }, 500);
         const step = context.sampleRate / targetRate;
+        // 2nd-order Butterworth low-pass anti-aliasing filter (0.45 * targetRate = 7.2 kHz)
+        // so sharp consonants (s/sh/t/th/k) do not alias back onto speech when downsampling.
+        const useLowPass = context.sampleRate > targetRate;
+        const fc = targetRate * 0.45;
+        const w0 = 2 * Math.PI * fc / context.sampleRate;
+        const cosW0 = Math.cos(w0);
+        const alpha = Math.sin(w0) / Math.SQRT2;
+        const a0 = 1 + alpha;
+        const b0 = ((1 - cosW0) * 0.5) / a0;
+        const b1 = (1 - cosW0) / a0;
+        const b2 = b0;
+        const a1 = (-2 * cosW0) / a0;
+        const a2 = (1 - alpha) / a0;
+        let lpZ1 = 0, lpZ2 = 0;
         let position = 0, sentStarted = false, prevSample = 0;
         processor.onaudioprocess = event => {
           if (!sentStarted) {
@@ -187,8 +201,14 @@ final class WebAudioCapture: NSObject {
           const output = new Int16Array(Math.ceil(input.length / step) + 2);
           let written = 0, energy = 0;
           for (let i = 0; i < input.length; i++) {
-            const sample = input[i];
-            energy += sample * sample;
+            const raw = input[i];
+            energy += raw * raw;
+            let sample = raw;
+            if (useLowPass) {
+              sample = b0 * raw + lpZ1;
+              lpZ1 = b1 * raw - a1 * sample + lpZ2;
+              lpZ2 = b2 * raw - a2 * sample;
+            }
             while (position < 1 && written < output.length) {
               const interp = prevSample + (sample - prevSample) * position;
               output[written++] = Math.max(-1, Math.min(1, interp)) * 32767;

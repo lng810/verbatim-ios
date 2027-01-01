@@ -88,6 +88,9 @@ export interface SyncSnapshot {
   stats?: {
     daily: SyncDailyStat[];
     devices: SyncDeviceStat[];
+    speaking_wpm?: number | null;
+    speaking_words?: number;
+    speaking_seconds?: number;
   } | null;
   dictionary: {
     manual: Array<{ term: string; hint?: string }>;
@@ -149,7 +152,6 @@ declare global {
       ) => void;
       setTrailingSpaceEnabled?: (enabled: boolean) => void;
       isPhoneRingerNormal?: () => boolean;
-      setSoundSettings?: (enabled: boolean, theme: string, isPro: boolean) => void;
       openKeyboardSettings?: () => void;
       showKeyboardPicker?: () => void;
       isKeyboardEnabled?: () => boolean;
@@ -168,6 +170,7 @@ declare global {
         mimeType: string
       ) => void;
       downloadAudioBase64?: (reqId: string, entryId: string) => void;
+      setKeyboardOptions?: (translateLanguage: string, hapticsEnabled: boolean) => void;
       dictateBase64?: (
         reqId: string,
         audioB64: string,
@@ -232,9 +235,13 @@ export function syncKeyboardPrefs(
       deviceName.trim()
     );
   } catch {}
+  const translateLanguage = localStorage.getItem("verbatim-translate-language") || "";
+  const hapticsEnabled = localStorage.getItem("verbatim-mobile-kb-haptics") !== "false";
+  try {
+    window.VerbatimAndroid?.setKeyboardOptions?.(translateLanguage, hapticsEnabled);
+  } catch {}
   if (!window.VerbatimAndroid) {
     const trailingSpace = localStorage.getItem("verbatim-mobile-trailing-space") === "true";
-    const hapticsEnabled = localStorage.getItem("verbatim-mobile-kb-haptics") !== "false";
     callTauriCommand("sync_ios_state", {
       token,
       deviceId,
@@ -243,6 +250,7 @@ export function syncKeyboardPrefs(
       trailingSpace,
       clearToken: false,
       hapticsEnabled,
+      translateLanguage,
     });
   }
 }

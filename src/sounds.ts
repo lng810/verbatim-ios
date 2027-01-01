@@ -125,11 +125,6 @@ export function syncSoundSettings(enabled: boolean, theme: SoundThemeId, isPro: 
   } catch {
     // ignore
   }
-  try {
-    window.VerbatimAndroid?.setSoundSettings?.(enabled, safeTheme, isPro);
-  } catch {
-    // ignore
-  }
 }
 
 export function getEffectiveSoundTheme(overrideTheme?: SoundThemeId): SoundThemeId {

@@ -7,6 +7,7 @@ unsafe extern "C" {
         is_dark: bool,
         trailing_space: bool,
         haptics_enabled: bool,
+        translate_language: *const std::ffi::c_char,
     );
     fn verbatim_ios_clear_token();
     fn verbatim_ios_open_settings();
@@ -40,6 +41,7 @@ fn sync_ios_state(
     trailing_space: bool,
     clear_token: Option<bool>,
     haptics_enabled: Option<bool>,
+    translate_language: Option<String>,
 ) {
     #[cfg(target_os = "ios")]
     unsafe {
@@ -49,6 +51,7 @@ fn sync_ios_state(
         let c_token = std::ffi::CString::new(token).unwrap_or_default();
         let c_device = std::ffi::CString::new(device_id).unwrap_or_default();
         let c_terms = std::ffi::CString::new(manual_terms_json).unwrap_or_default();
+        let c_language = std::ffi::CString::new(translate_language.unwrap_or_default()).unwrap_or_default();
         verbatim_ios_sync_state(
             c_token.as_ptr(),
             c_device.as_ptr(),
@@ -56,10 +59,11 @@ fn sync_ios_state(
             is_dark,
             trailing_space,
             haptics_enabled.unwrap_or(true),
+            c_language.as_ptr(),
         );
     }
     #[cfg(not(target_os = "ios"))]
-    let _ = (token, device_id, manual_terms_json, is_dark, trailing_space, clear_token, haptics_enabled);
+    let _ = (token, device_id, manual_terms_json, is_dark, trailing_space, clear_token, haptics_enabled, translate_language);
 }
 
 #[tauri::command]

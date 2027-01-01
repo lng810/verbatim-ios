@@ -460,6 +460,14 @@ export default function App() {
       return false;
     }
   });
+  // Server-computed speaking pace, shared by every device
+  const [syncedPace, setSyncedPace] = useState<{ wpm: number; words: number; seconds: number }>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("verbatim-mobile-speaking-pace") || "null");
+      if (saved && saved.wpm > 0) return saved;
+    } catch {}
+    return { wpm: 0, words: 0, seconds: 0 };
+  });
   const [kbHapticsEnabled, setKbHapticsEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem("verbatim-mobile-kb-haptics") !== "false";
@@ -623,6 +631,13 @@ export default function App() {
       }
 
       if (snap.stats) {
+        const pace = {
+          wpm: Number(snap.stats.speaking_wpm) || 0,
+          words: Number(snap.stats.speaking_words) || 0,
+          seconds: Number(snap.stats.speaking_seconds) || 0,
+        };
+        setSyncedPace(pace);
+        try { localStorage.setItem("verbatim-mobile-speaking-pace", JSON.stringify(pace)); } catch {}
         if (Array.isArray(snap.stats.daily)) {
           setDailyStats(snap.stats.daily);
           try { localStorage.setItem(DAILY_STATS_KEY, JSON.stringify(snap.stats.daily)); } catch {}
@@ -637,7 +652,7 @@ export default function App() {
         const clearedMs = snap.history_cleared_at ? Date.parse(snap.history_cleared_at) : 0;
         const cloudItems: HistoryItem[] = snap.history.map((r) => {
           const words = countWords(r.text);
-          const durationSec = r.duration_sec && r.duration_sec > 0 ? r.duration_sec : 1;
+          const durationSec = r.duration_sec && r.duration_sec > 0 ? r.duration_sec : 0;
           const createdAt = Number.isNaN(Date.parse(r.created_at))
             ? Date.now()
             : Date.parse(r.created_at);
@@ -648,7 +663,7 @@ export default function App() {
             verifiedTerms: Array.isArray(r.verified_terms) ? r.verified_terms : [],
             words,
             durationSec,
-            wpm: Math.round((words / Math.max(durationSec, 0.5)) * 60),
+            wpm: durationSec > 0 ? Math.round((words / Math.max(durationSec, 0.5)) * 60) : 0,
             deviceId: r.device_id || undefined,
             deviceName: r.device_name || undefined,
             deviceType: r.device_type || undefined,
@@ -1546,9 +1561,6 @@ export default function App() {
             .catch(() => {});
         })
         .catch(() => {});
-      if (words > 0) {
-        pushCloudStatsIncrement(words, 0, deviceLabel).catch(() => {});
-      }
       setFileStatus("done");
     } catch (err) {
       setFileStatus("error");
@@ -1764,29 +1776,31 @@ export default function App() {
   const avgWordsPerRun = totalRuns > 0 ? Math.round(totalWords / totalRuns) : 0;
   const maxDeviceWords = Math.max(1, ...activeDevices.map((d) => Number(d.words) || 0));
 
+  // Uploaded files (including older untagged ones with no real recording time) never count
   const liveHistory = effectiveHistory.filter((item) => item.source !== "file");
-  const timedEntries = liveHistory.filter((item) => item.durationSec && item.durationSec > 0);
+  const timedEntries = liveHistory.filter(
+    (item) => item.durationSec && item.durationSec > 0 && (item.words / item.durationSec) * 60 <= 300
+  );
   const timedWords = timedEntries.reduce((sum, item) => sum + item.words, 0);
   const timedSeconds = timedEntries.reduce((sum, item) => sum + (item.durationSec || 0), 0);
   const cloudSpeechSeconds = Array.from(dailyMap.values()).reduce((sum, d) => sum + d.speechSec, 0);
   const effectiveSpeechSeconds = timedSeconds > 0 ? timedSeconds : cloudSpeechSeconds;
   const effectiveTimedWords = timedSeconds > 0 ? timedWords : totalWords;
   const avgWpm =
-    effectiveSpeechSeconds > 0 && effectiveTimedWords > 0
+    session && syncedPace.wpm > 0
+      ? syncedPace.wpm
+      : effectiveSpeechSeconds > 0 && effectiveTimedWords > 0
       ? Math.round((effectiveTimedWords / effectiveSpeechSeconds) * 60)
       : totalWords > 0
         ? 140
         : 0;
   const typingBaselineWpm = 40;
   const speedMultiplier = avgWpm > 0 ? (avgWpm / typingBaselineWpm).toFixed(1) : "—";
-  const typingSeconds = totalWords > 0 ? Math.round((totalWords / typingBaselineWpm) * 60) : 0;
-  const speakingSeconds = Math.round(
-    effectiveSpeechSeconds > 0
-      ? effectiveSpeechSeconds
-      : avgWpm > 0
-        ? (totalWords / avgWpm) * 60
-        : 0
-  );
+  // Time stats use the measured seconds of the counted dictations, and only their words
+  const useSynced = Boolean(session && syncedPace.seconds > 0);
+  const paceWords = useSynced ? syncedPace.words : timedWords;
+  const typingSeconds = paceWords > 0 ? Math.round((paceWords / typingBaselineWpm) * 60) : 0;
+  const speakingSeconds = Math.round(useSynced ? syncedPace.seconds : timedSeconds);
   const savedSeconds = Math.max(0, typingSeconds - speakingSeconds);
   const savedFormatted = formatSavedDuration(savedSeconds);
   const gaugePct = Math.min(1, Math.max(0, avgWpm / 200));
@@ -2540,7 +2554,7 @@ export default function App() {
                   <div className="meta-row">
                     <span>
                       {item.deviceName ? `${item.deviceName} · ` : ""}
-                      {formatRelative(item.createdAt)} · {item.words}w · {item.wpm} WPM
+                      {formatRelative(item.createdAt)} · {item.words}w{item.wpm > 0 && item.durationSec > 1 ? ` · ${item.wpm} WPM` : ""}
                     </span>
                     <div className="item-actions">
                       {hasPlayableAudio(item) && (
@@ -3233,6 +3247,7 @@ export default function App() {
                     onChange={(e) => {
                       setTranslateLanguage(e.target.value);
                       try { localStorage.setItem(TRANSLATE_LANGUAGE_KEY, e.target.value); } catch {}
+                      syncKeyboardPrefs(manualTerms, document.documentElement.getAttribute("data-theme") === "dark", deviceLabel);
                     }}
                   >
                     {TRANSLATE_LANGUAGES.map((lang) => (
@@ -4144,6 +4159,7 @@ export default function App() {
                       onChange={(e) => {
                         setTranslateLanguage(e.target.value);
                         try { localStorage.setItem(TRANSLATE_LANGUAGE_KEY, e.target.value); } catch {}
+                        syncKeyboardPrefs(manualTerms, document.documentElement.getAttribute("data-theme") === "dark", deviceLabel);
                       }}
                     >
                       {TRANSLATE_LANGUAGES.map((lang) => (
